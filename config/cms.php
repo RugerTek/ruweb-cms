@@ -146,6 +146,10 @@ return [
     // repository root, bumped together with CHANGELOG.md (see skills/changelog-version).
     'version' => trim((string) @file_get_contents(base_path('VERSION'))) ?: '0.0.0',
 
+    // Time zone dates are SHOWN in (panel, public site, emails, exports) until an admin picks another one in
+    // Settings > General. Storage stays in UTC (config/app.php). See docs/concepts/time-zones.md.
+    'display_timezone' => env('APP_DISPLAY_TIMEZONE', 'America/Asuncion'),
+
     'snapshots' => [
         // Base directory for everything the snapshot module writes: named
         // archives, pending uploads, work folders and pre-restore backups.
@@ -511,6 +515,7 @@ return [
             'shop_mode',
             // Where order notices go (empty = contact_email); guarded by CheckoutReadiness while selling online.
             'shop_orders_email',
+            'site_timezone',
         ],
     ],
 ];
