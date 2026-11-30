@@ -25,6 +25,8 @@ return [
     'category_marketing_hint' => 'Medí tus anuncios y llegá a quienes visitan tu sitio.',
     'category_customer_service' => 'Atención al cliente',
     'category_customer_service_hint' => 'Respondé a tus visitas al instante, desde tu sitio.',
+    'category_management' => 'Gestión del negocio',
+    'category_management_hint' => 'Conectá tu sistema de gestión: productos, stock, pedidos y clientes en un solo lugar.',
 
     // Requirements and actions that resolve them
     'requirement_shop_catalog' => 'Activá el catálogo de productos para usar este conector.',

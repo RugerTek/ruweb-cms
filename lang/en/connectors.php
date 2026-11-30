@@ -25,6 +25,8 @@ return [
     'category_marketing_hint' => 'Measure your ads and reach the people who visit your site.',
     'category_customer_service' => 'Customer service',
     'category_customer_service_hint' => 'Answer your visitors right away, from your site.',
+    'category_management' => 'Business management',
+    'category_management_hint' => 'Connect your management system: products, stock, orders and customers in one place.',
 
     // Requirements and actions that resolve them
     'requirement_shop_catalog' => 'Turn on the product catalog to use this connector.',

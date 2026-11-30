@@ -4,6 +4,7 @@ use App\Connectors\AmibaChat\AmibaChatConnector;
 use App\Connectors\Bancard\BancardConnector;
 use App\Connectors\Meta\MetaCatalogConnector;
 use App\Connectors\MetaPixel\MetaPixelConnector;
+use App\Connectors\Odoo\OdooConnector;
 use App\Connectors\Sources\ShopProductSource;
 use App\Models\ContactSubmission;
 use App\Models\Post;
@@ -89,6 +90,7 @@ return [
         'bancard' => BancardConnector::class,
         'meta_pixel' => MetaPixelConnector::class,
         'amiba_chat' => AmibaChatConnector::class,
+        'odoo' => OdooConnector::class,
     ],
 
     // Amiba chatbot, level 1 (App\Connectors\AmibaChat, docs/operations/connectors.md#amiba-chatbot-card). The widget
@@ -135,6 +137,31 @@ return [
         'connect_allow_http' => (bool) env('RUWEB_CONNECT_ALLOW_HTTP', false),
         // Seconds to wait for the broker.
         'connect_timeout' => 10,
+    ],
+
+    // Odoo (App\Connectors\Odoo\OdooConnector, plans: diseno-odoo.md). The URL, database, login, options and the API
+    // key (encrypted in the connectors table) are per site, never here. Every call has these timeouts and runs from the
+    // scheduler (cron every minute on cPanel), never during a visitor's request.
+    'odoo' => [
+        // Seconds to wait for Odoo per call, and to open the connection.
+        'timeout' => 20,
+        'connect_timeout' => 5,
+        // http:// Odoo URLs and private addresses, for development; honoured only in the local and testing environments.
+        'allow_http' => (bool) env('CMS_ODOO_ALLOW_HTTP', false),
+        // Sent as User-Agent (JSON-2 recommends naming the software).
+        'user_agent' => 'Ruweb-CMS',
+        // Catalog: records per call, images per call (base64, heavy) and the largest image imported, in bytes.
+        'batch_size' => 50,
+        'image_batch_size' => 5,
+        'image_max_bytes' => 5 * 1024 * 1024,
+        // Seconds one scheduler run may spend before saving its cursor and stopping (shared hosting kills at ~60).
+        'run_seconds' => 40,
+        // Outbox (orders and leads): rows per run, attempts before failing, minutes to wait before each new attempt.
+        'outbox_batch_size' => 10,
+        'max_attempts' => 8,
+        'retry_minutes' => [1, 5, 15, 60, 240],
+        // Failed catalog runs in a row before the card says Odoo does not answer and administrators get one email.
+        'failing_runs_before_alert' => 5,
     ],
 
     // Where feed connectors read items from: key => class implementing App\Contracts\Catalog\CatalogSource.
