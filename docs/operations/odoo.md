@@ -59,6 +59,12 @@ lists, sales teams). The result is stored without secrets in the `connection` ro
 Odoo, database not found, wrong user or key (or expired), plan without API, version too old, app missing, access
 denied.
 
+The settings that hold an Odoo id (category or tag of the catalog filter, pricelist, warehouse, shipping product,
+sales teams) are selects with the names of that last test; the panel never calls Odoo to show them. Never tested, the
+select is disabled («Probá la conexión para ver las opciones»); an id saved earlier that Odoo no longer lists stays
+selected as «#id (no encontrado en Odoo)». A new id must be one of the listed options (panel and MCP
+`connectors_update`, `OdooConnectionOperations::checkChoices()`).
+
 **Transport** (`transport` setting, «Automatic» by default): Odoo 19.0+ → **JSON-2** (`POST /json/2/<model>/<method>`,
 key in the `Authorization` header); older → **XML-RPC** (`/xmlrpc/2/object`, own codec without `ext-xmlrpc`). If JSON-2
 is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it. XML-RPC is removed in Odoo 22 (autumn
@@ -123,7 +129,8 @@ is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it.
 `App\Services\Odoo\Outbox\OdooLeadSender`, through the outbox. `App\Events\Forms\SubmissionReceived` is dispatched by
 the contact form after it is saved (only submissions that passed reCAPTCHA).
 
-- **Forms** (`lead_forms`): `all` or the `cms.forms` keys separated by commas.
+- **Forms** (`lead_forms`): `all` («Todos los formularios», also forms added later) or the ticked `cms.forms` keys,
+  stored separated by commas.
 - **Source** (`lead_source`, default «Website <domain>», created in `utm.source` when missing; medium «Website») and
   **sales team** (`leads_team_id`).
 - The lead's description carries `[Ruweb #<id>]`, so a lead is never created twice.

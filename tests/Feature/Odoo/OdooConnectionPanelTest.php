@@ -300,6 +300,8 @@ class OdooConnectionPanelTest extends TestCase
         $this->saveConnection();
         $this->actingAs($this->admin)->post(route('admin.connectors.activate', ['connector' => 'odoo']))->assertSessionHasNoErrors();
         $this->assertSame(ConnectorStatus::Connected, app(ConnectorRegistry::class)->status('odoo'));
+        // The category is one of the options of the last «Probar conexión».
+        OdooSyncCursor::query()->create(['stream' => OdooSyncCursor::STREAM_CONNECTION, 'last_status' => OdooSyncCursor::STATUS_OK, 'state_json' => ['choices' => ['categories' => [4 => 'All / Indumentaria']]]]);
 
         $features = fn (array $input) => $this->actingAs($this->admin)->put(route('admin.connectors.odoo.features'), $input + [
             'product_filter' => 'category', 'product_filter_id' => '4', 'product_owner' => 'keep_manual', 'price_source' => 'list_price',

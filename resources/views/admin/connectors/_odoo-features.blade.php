@@ -1,19 +1,27 @@
 {{--
-    The three features of the Odoo connector with their options (part of admin/connectors/odoo.blade.php). Lists of
-    Odoo records (categories, warehouses, pricelists, teams, shipping products) come from the last "Test connection"
-    ($choices); without them the setting takes the Odoo id. "Odoo decides" asks for a confirmation when chosen.
+    The three features of the Odoo connector with their options (part of admin/connectors/odoo.blade.php). Settings that
+    hold an Odoo id (category, tag, pricelist, warehouse, teams, shipping product) are selects with the names read by
+    the last "Test connection" ($choices, OdooConnectionOperations::choices()); the panel never calls Odoo. Never tested:
+    the select is disabled (not sent, the saved id stays). A saved id Odoo no longer lists stays selected as
+    "#id (not found in Odoo)". "Forms" ticks the site's forms (`cms.forms`) or "All the forms". "Odoo decides" asks for
+    a confirmation when chosen.
 --}}
 @php
-    $idField = function (string $name, string $list) use ($choices, $settings, $input): string {
-        $value = old($name, $settings[$name] ?? null);
-        $options = (array) ($choices[$list] ?? []);
-        $id = 'odoo-'.str_replace('_', '-', $name);
-        if ($options === []) {
-            return '<input type="number" min="1" id="'.e($id).'" name="'.e($name).'" value="'.e((string) $value).'" class="'.e($input).'" placeholder="'.e(__('odoo.field_id_placeholder')).'">';
+    $choiceField = function (string $setting, string $name, string $id, ?string $list) use ($choices, $settings, $input): string {
+        $value = (string) old($name, $settings[$setting] ?? '');
+        if ($choices === null) {
+            return '<select id="'.e($id).'" name="'.e($name).'" class="'.e($input).' opacity-60" disabled data-odoo-choices="untested"><option>'.e(__('odoo.choices_untested')).'</option></select>';
         }
-        $html = '<select id="'.e($id).'" name="'.e($name).'" class="'.e($input).'"><option value="">'.e(__('odoo.option_none')).'</option>';
+        $options = $list === null ? [] : (array) ($choices[$list] ?? []);
+        $html = '<select id="'.e($id).'" name="'.e($name).'" class="'.e($input).'" data-odoo-choices="'.e((string) $list).'"><option value="">'.e(__('odoo.option_none')).'</option>';
+        $found = false;
         foreach ($options as $optionId => $label) {
-            $html .= '<option value="'.e((string) $optionId).'"'.((string) $value === (string) $optionId ? ' selected' : '').'>'.e($label).'</option>';
+            $selected = $value === (string) $optionId;
+            $found = $found || $selected;
+            $html .= '<option value="'.e((string) $optionId).'"'.($selected ? ' selected' : '').'>'.e($label).'</option>';
+        }
+        if (! $found && preg_match('/^\d+$/', $value) === 1) {
+            $html .= '<option value="'.e($value).'" selected data-odoo-missing>'.e(__('odoo.option_missing', ['id' => $value])).'</option>';
         }
 
         return $html.'</select>';
@@ -55,14 +63,19 @@
                     <label for="odoo-product-filter" class="{{ $label }}">{{ __('odoo.field_product_filter') }}</label>
                     {!! $select('product_filter', \App\Connectors\Odoo\OdooConnector::PRODUCT_FILTERS) !!}
                 </div>
-                <div>
-                    <label for="odoo-product-filter-id" class="{{ $label }}">{{ __('odoo.field_product_filter_id') }}</label>
-                    @if(old('product_filter', $settings['product_filter'] ?? '') === 'tag')
-                        {!! $idField('product_filter_id', 'tags') !!}
-                    @else
-                        {!! $idField('product_filter_id', 'categories') !!}
-                    @endif
-                    <p class="{{ $help }}">{{ __('odoo.field_product_filter_id_help') }}</p>
+                @php
+                    $filter = (string) old('product_filter', $settings['product_filter'] ?? '');
+                    $savedFilter = (string) ($settings['product_filter'] ?? '');
+                @endphp
+                <div data-odoo-filter-choice="category" @if($filter !== 'category') hidden @endif>
+                    <label for="odoo-product-filter-category-id" class="{{ $label }}">{{ __('odoo.field_product_filter_category') }}</label>
+                    {!! $choiceField($savedFilter === 'category' ? 'product_filter_id' : '_none', 'product_filter_category_id', 'odoo-product-filter-category-id', 'categories') !!}
+                    @error('product_filter_id')<p class="text-red-400 text-xs mt-1" role="alert">{{ $message }}</p>@enderror
+                </div>
+                <div data-odoo-filter-choice="tag" @if($filter !== 'tag') hidden @endif>
+                    <label for="odoo-product-filter-tag-id" class="{{ $label }}">{{ __('odoo.field_product_filter_tag') }}</label>
+                    {!! $choiceField($savedFilter === 'tag' ? 'product_filter_id' : '_none', 'product_filter_tag_id', 'odoo-product-filter-tag-id', 'tags') !!}
+                    @error('product_filter_id')<p class="text-red-400 text-xs mt-1" role="alert">{{ $message }}</p>@enderror
                 </div>
                 <div>
                     <label for="odoo-product-owner" class="{{ $label }}">{{ __('odoo.field_product_owner') }}</label>
@@ -82,11 +95,13 @@
                 </div>
                 <div>
                     <label for="odoo-pricelist-id" class="{{ $label }}">{{ __('odoo.field_pricelist_id') }}</label>
-                    {!! $idField('pricelist_id', 'pricelists') !!}
+                    {!! $choiceField('pricelist_id', 'pricelist_id', 'odoo-pricelist-id', 'pricelists') !!}
+                    @error('pricelist_id')<p class="text-red-400 text-xs mt-1" role="alert">{{ $message }}</p>@enderror
                 </div>
                 <div>
                     <label for="odoo-warehouse-id" class="{{ $label }}">{{ __('odoo.field_warehouse_id') }}</label>
-                    {!! $idField('warehouse_id', 'warehouses') !!}
+                    {!! $choiceField('warehouse_id', 'warehouse_id', 'odoo-warehouse-id', 'warehouses') !!}
+                    @error('warehouse_id')<p class="text-red-400 text-xs mt-1" role="alert">{{ $message }}</p>@enderror
                     <p class="{{ $help }}">{{ __('odoo.field_warehouse_id_help') }}</p>
                 </div>
                 <div>
@@ -128,12 +143,14 @@
                 <p class="{{ $help }} sm:col-span-2">{{ __('odoo.field_confirm_orders_help') }}</p>
                 <div>
                     <label for="odoo-shipping-product-id" class="{{ $label }}">{{ __('odoo.field_shipping_product_id') }}</label>
-                    {!! $idField('shipping_product_id', 'shipping_products') !!}
+                    {!! $choiceField('shipping_product_id', 'shipping_product_id', 'odoo-shipping-product-id', 'shipping_products') !!}
+                    @error('shipping_product_id')<p class="text-red-400 text-xs mt-1" role="alert">{{ $message }}</p>@enderror
                     <p class="{{ $help }}">{{ __('odoo.field_shipping_product_id_help') }}</p>
                 </div>
                 <div>
                     <label for="odoo-orders-team-id" class="{{ $label }}">{{ __('odoo.field_orders_team_id') }}</label>
-                    {!! $idField('orders_team_id', 'teams') !!}
+                    {!! $choiceField('orders_team_id', 'orders_team_id', 'odoo-orders-team-id', 'teams') !!}
+                    @error('orders_team_id')<p class="text-red-400 text-xs mt-1" role="alert">{{ $message }}</p>@enderror
                 </div>
             </div>
         </fieldset>
@@ -147,19 +164,42 @@
             </label>
             <p class="{{ $help }} ml-6">{{ __('odoo.feature_leads_help') }}</p>
             <div class="grid gap-4 sm:grid-cols-2 ml-6">
-                <div>
-                    <label for="odoo-lead-forms" class="{{ $label }}">{{ __('odoo.field_lead_forms') }}</label>
-                    <input type="text" id="odoo-lead-forms" name="lead_forms" value="{{ old('lead_forms', $settings['lead_forms'] ?? 'all') }}" class="{{ $input }} font-mono">
-                    <p class="{{ $help }}">{{ __('odoo.field_lead_forms_help', ['forms' => implode(', ', array_keys((array) config('cms.forms', [])))]) }}</p>
+                @php
+                    $savedForms = (string) ($settings['lead_forms'] ?? 'all');
+                    $allForms = old('lead_forms_all') !== null ? (bool) old('lead_forms_all') : $savedForms === 'all';
+                    $tickedForms = old('lead_forms') !== null ? (array) old('lead_forms') : ($savedForms === 'all' ? [] : array_map('trim', explode(',', $savedForms)));
+                    $formChoices = array_values(array_unique(array_merge($siteForms, array_filter($tickedForms, 'is_string'))));
+                @endphp
+                <fieldset class="sm:col-span-2" data-odoo-lead-forms>
+                    <legend class="{{ $label }}">{{ __('odoo.field_lead_forms') }}</legend>
+                    <input type="hidden" name="lead_forms_all" value="0">
+                    <label class="inline-flex items-start gap-2 text-sm text-gray-200">
+                        <input type="checkbox" name="lead_forms_all" value="1" class="mt-0.5 rounded border-white/20 bg-[#1a1a1a]" data-odoo-lead-forms-all @checked($allForms)>
+                        <span>{{ __('odoo.field_lead_forms_all') }}</span>
+                    </label>
+                    <div class="mt-2 ml-6 flex flex-wrap gap-x-5 gap-y-2">
+                        @foreach($formChoices as $formKey)
+                            @php
+                                $formLabel = \Illuminate\Support\Facades\Lang::has('admin.forms.'.$formKey) ? __('admin.forms.'.$formKey) : $formKey;
+                                $known = in_array($formKey, $siteForms, true);
+                            @endphp
+                            <label class="inline-flex items-start gap-2 text-sm text-gray-300">
+                                <input type="checkbox" name="lead_forms[]" value="{{ $formKey }}" class="mt-0.5 rounded border-white/20 bg-[#1a1a1a]" data-odoo-lead-form @checked($allForms || in_array($formKey, $tickedForms, true)) @disabled($allForms)>
+                                <span>{{ $known ? $formLabel : __('odoo.field_lead_forms_missing', ['form' => $formKey]) }}</span>
+                            </label>
+                        @endforeach
+                    </div>
+                    <p class="{{ $help }}">{{ __('odoo.field_lead_forms_help') }}</p>
                     @error('lead_forms')<p class="text-red-400 text-xs mt-1" role="alert">{{ $message }}</p>@enderror
-                </div>
+                </fieldset>
                 <div>
                     <label for="odoo-lead-source" class="{{ $label }}">{{ __('odoo.field_lead_source') }}</label>
                     <input type="text" id="odoo-lead-source" name="lead_source" value="{{ old('lead_source', $settings['lead_source'] ?? '') }}" class="{{ $input }}" placeholder="{{ __('odoo.field_lead_source_placeholder', ['domain' => parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'web']) }}">
                 </div>
                 <div>
                     <label for="odoo-leads-team-id" class="{{ $label }}">{{ __('odoo.field_leads_team_id') }}</label>
-                    {!! $idField('leads_team_id', 'teams') !!}
+                    {!! $choiceField('leads_team_id', 'leads_team_id', 'odoo-leads-team-id', 'teams') !!}
+                    @error('leads_team_id')<p class="text-red-400 text-xs mt-1" role="alert">{{ $message }}</p>@enderror
                 </div>
             </div>
         </fieldset>
@@ -167,3 +207,25 @@
         <button type="submit" class="{{ $primary }}">{{ __('connectors.action_save') }}</button>
     </form>
 </section>
+
+@push('scripts')
+<script>
+// Odoo features: the category or tag select follows «Qué productos traer» without saving first, and «Todos los
+// formularios» turns the single forms off (a disabled checkbox is not sent; "all" wins anyway).
+(() => {
+    const form = document.querySelector('[data-odoo-features-form]');
+    if (!form) return;
+    const filter = form.querySelector('#odoo-product-filter');
+    const showFilterChoice = () => form.querySelectorAll('[data-odoo-filter-choice]').forEach((box) => {
+        box.hidden = box.dataset.odooFilterChoice !== filter.value;
+    });
+    filter?.addEventListener('change', showFilterChoice);
+    const all = form.querySelector('[data-odoo-lead-forms-all]');
+    const syncForms = () => form.querySelectorAll('[data-odoo-lead-form]').forEach((box) => {
+        box.disabled = all.checked;
+        if (all.checked) box.checked = true;
+    });
+    all?.addEventListener('change', syncForms);
+})();
+</script>
+@endpush

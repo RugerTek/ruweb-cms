@@ -47,6 +47,22 @@ final class OdooConnectionOperations
     /** Days before `api_key_expires_on` the panel starts warning. */
     public const EXPIRY_WARNING_DAYS = 14;
 
+    /**
+     * Feature settings that hold an Odoo id, with the list of the last test they are picked from
+     * (OdooCapabilityProbe::choices()). `product_filter_id` depends on `product_filter`: see choiceList().
+     */
+    public const CHOICE_SETTINGS = [
+        'product_filter_id' => null,
+        'pricelist_id' => 'pricelists',
+        'warehouse_id' => 'warehouses',
+        'shipping_product_id' => 'shipping_products',
+        'orders_team_id' => 'teams',
+        'leads_team_id' => 'teams',
+    ];
+
+    /** The list `product_filter_id` is picked from, by `product_filter`. */
+    public const FILTER_CHOICES = ['category' => 'categories', 'tag' => 'tags'];
+
     public function __construct(
         private readonly ConnectorRegistry $registry,
         private readonly ConnectorOperations $operations,
@@ -173,6 +189,62 @@ final class OdooConnectionOperations
         $row = OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->first();
 
         return OdooCapabilities::fromArray($row?->state_json);
+    }
+
+    /**
+     * The options of the feature settings read by the last test (setting list => [Odoo id => label]); null while
+     * never tested or since the connection changed. Read from the database only: nothing here calls Odoo.
+     *
+     * @return array<string, array<int, string>>|null
+     */
+    public function choices(): ?array
+    {
+        $state = OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->value('state_json');
+        $choices = is_array($state) ? ($state['choices'] ?? null) : null;
+
+        return is_array($choices) ? array_map(fn ($list): array => is_array($list) ? $list : [], $choices) : null;
+    }
+
+    /** The list of the last test $setting is picked from (null: not an id setting, or a catalog filter without one). */
+    public static function choiceList(string $setting, ?string $productFilter): ?string
+    {
+        if ($setting === 'product_filter_id') {
+            return self::FILTER_CHOICES[(string) $productFilter] ?? null;
+        }
+
+        return self::CHOICE_SETTINGS[$setting] ?? null;
+    }
+
+    /**
+     * Every Odoo id in $settings must be one of the options of the last test, or the value already saved (an option
+     * Odoo no longer lists is kept, never lost). An empty value always passes.
+     *
+     * @param  array<string, mixed>  $settings  the settings being saved
+     * @param  array<string, mixed>  $current  the saved settings
+     *
+     * @throws ValidationException (the setting) with an id outside the list
+     */
+    public function checkChoices(array $settings, array $current): void
+    {
+        $choices = $this->choices() ?? [];
+        $filter = (string) ($settings['product_filter'] ?? $current['product_filter'] ?? '');
+        $errors = [];
+        foreach (array_keys(self::CHOICE_SETTINGS) as $setting) {
+            $value = $settings[$setting] ?? null;
+            if (! array_key_exists($setting, $settings) || $value === null || $value === '') {
+                continue;
+            }
+            if ((string) $value === (string) ($current[$setting] ?? '')) {
+                continue;
+            }
+            $list = self::choiceList($setting, $filter);
+            if ($list === null || ! array_key_exists((int) $value, (array) ($choices[$list] ?? [])) || ! preg_match('/^\d+$/', (string) $value)) {
+                $errors[$setting] = __('odoo.error_choice_unknown');
+            }
+        }
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
     }
 
     /** The `connection` row (unsaved while never tested). */

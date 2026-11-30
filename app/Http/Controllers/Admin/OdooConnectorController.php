@@ -74,7 +74,8 @@ class OdooConnectorController extends Controller
                 'warnings' => (array) ($row?->state_json['warnings'] ?? []),
                 'fallback' => (bool) ($row?->state_json['fallback'] ?? false),
             ],
-            'choices' => (array) ($row?->state_json['choices'] ?? []),
+            'choices' => $this->connection->choices(),
+            'siteForms' => array_keys((array) config('cms.forms', [])),
             'features' => OdooFeature::cases(),
             'shopCatalog' => app(ShopModule::class)->catalog(),
             'shopCheckout' => app(ShopModule::class)->checkout(),
@@ -117,12 +118,36 @@ class OdooConnectorController extends Controller
         foreach (self::BOOLEAN_SETTINGS as $name) {
             $settings[$name] = $request->boolean($name);
         }
-        foreach (['product_filter_id', 'pricelist_id', 'warehouse_id', 'shipping_product_id', 'orders_team_id', 'leads_team_id'] as $name) {
-            $value = $settings[$name] ?? null;
+        // The category and the tag have a select each (the browser shows the one of the chosen filter): only the one of
+        // the filter is saved; with «published» or «all» the saved id stays as it was.
+        unset($settings['product_filter_id']);
+        $filterList = OdooConnectionOperations::choiceList('product_filter_id', (string) $request->input('product_filter'));
+        if ($filterList !== null) {
+            $field = 'product_filter_'.($filterList === 'tags' ? 'tag' : 'category').'_id';
+            if ($request->has($field)) {
+                $settings['product_filter_id'] = $request->input($field);
+            } elseif ($request->has('product_filter_id')) {
+                $settings['product_filter_id'] = $request->input('product_filter_id');
+            }
+        }
+        // A select left disabled (never tested) is not sent: the saved id stays.
+        foreach (array_keys(OdooConnectionOperations::CHOICE_SETTINGS) as $name) {
+            if (! array_key_exists($name, $settings)) {
+                continue;
+            }
+            $value = $settings[$name];
             $settings[$name] = $value === null || $value === '' ? null : (is_string($value) && ctype_digit($value) ? (int) $value : $value);
         }
         $settings['lead_source'] = trim((string) ($settings['lead_source'] ?? ''));
         $current = $this->registry->settings(OdooConnector::KEY);
+        try {
+            if ($request->has('lead_forms') || $request->has('lead_forms_all')) {
+                $settings['lead_forms'] = $this->leadForms($request, (string) ($current['lead_forms'] ?? 'all'));
+            }
+            $this->connection->checkChoices($settings, $current);
+        } catch (ValidationException $exception) {
+            return back()->withInput()->withErrors($exception->errors());
+        }
         if (($settings['product_owner'] ?? null) === 'odoo' && ($current['product_owner'] ?? null) !== 'odoo' && ! $request->boolean('confirm_odoo_owner')) {
             return back()->withInput()->withErrors(['product_owner' => __('odoo.owner_confirm_required')]);
         }
@@ -154,6 +179,34 @@ class OdooConnectorController extends Controller
         $count = $this->connection->retryFailed($request->user());
 
         return $this->detail('odoo-state')->with('success', trans_choice('odoo.retry_queued', $count, ['count' => $count]));
+    }
+
+    /**
+     * `lead_forms` in the format OdooOutbox reads: `all` («Todos los formularios») or the ticked `cms.forms` keys
+     * separated by commas. A key no longer in `cms.forms` but already saved may stay ticked. A plain string (`all`,
+     * `contact,quote`) is passed on as it came, for the setting's own rule.
+     *
+     * @throws ValidationException (`lead_forms`) with nothing ticked or a form the site does not have
+     */
+    private function leadForms(Request $request, string $saved): string
+    {
+        if ($request->boolean('lead_forms_all')) {
+            return 'all';
+        }
+        $input = $request->input('lead_forms');
+        if (is_string($input)) {
+            return trim($input);
+        }
+        $ticked = array_values(array_unique(array_map('strval', array_filter((array) $input, 'is_scalar'))));
+        $known = array_merge(array_keys((array) config('cms.forms', [])), $saved === 'all' ? [] : array_map('trim', explode(',', $saved)));
+        if ($ticked === []) {
+            throw ValidationException::withMessages(['lead_forms' => __('odoo.error_lead_forms_empty')]);
+        }
+        if (array_diff($ticked, $known) !== []) {
+            throw ValidationException::withMessages(['lead_forms' => __('odoo.error_lead_forms_unknown')]);
+        }
+
+        return implode(',', $ticked);
     }
 
     private function testAndRedirect(Request $request): RedirectResponse

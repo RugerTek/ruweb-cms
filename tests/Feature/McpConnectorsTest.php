@@ -393,6 +393,13 @@ class McpConnectorsTest extends TestCase
         $this->rpc('connectors_update', ['connector' => 'odoo', 'expected_revision' => $revision(), 'settings' => ['url' => 'http://acme.odoo.com']])
             ->assertOk()->assertJsonPath('error.code', -32602);
         $this->assertSame('https://acme.odoo.com', $this->rpcData($this->rpc('connectors_get', ['connector' => 'odoo']))['data']['settings']['url']);
+
+        // Odoo ids must be options of the last «Probar conexión», like in the panel.
+        OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->update(['state_json' => json_encode(['choices' => ['teams' => [5 => 'Mostrador']]])]);
+        $this->rpc('connectors_update', ['connector' => 'odoo', 'expected_revision' => $revision(), 'settings' => ['leads_team_id' => 6]])
+            ->assertOk()->assertJsonPath('error.code', -32602);
+        $data = $this->rpcData($this->rpc('connectors_update', ['connector' => 'odoo', 'expected_revision' => $revision(), 'settings' => ['leads_team_id' => 5]]))['data'];
+        $this->assertSame(5, $data['settings']['leads_team_id']);
     }
 
     public function test_odoo_card_actions_are_tools_with_the_panel_operations(): void
