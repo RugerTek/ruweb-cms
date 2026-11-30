@@ -14,6 +14,7 @@ use App\Connectors\Odoo\OdooTransport;
 use App\Connectors\Odoo\Transport\OdooHttpTransport;
 use App\Models\Connector;
 use App\Models\OdooSyncCursor;
+use App\Models\Order;
 use App\Models\User;
 use App\Services\Connectors\ConnectorOperations;
 use App\Services\Odoo\Catalog\OdooCatalogSync;
@@ -31,8 +32,9 @@ use SensitiveParameter;
  * §7 and §9): the connection (URL, database, login, transport and the API key, a secret encrypted in
  * Connector::$secrets and bound to SiteUrl::origin(); never returned, shown, sent to MCP or logged), "Test connection"
  * (stores the OdooCapabilities found in the `connection` row of `odoo_sync_cursors`, without secrets), "Sync now" /
- * "Sync everything" requests for the catalog runs and "Retry failed" for the outbox. Administrators only
- * (`manage-connectors`). Ordinary settings (features and their options) go through ConnectorOperations::updateSettings().
+ * "Sync everything" requests for the catalog runs and "Retry failed" / "Retry" (one order) for the outbox. Administrators
+ * only (`manage-connectors`). Ordinary settings (features and their options) go through
+ * ConnectorOperations::updateSettings(). The panel and MCP (`connectors_update`, `odoo_*`) both use these operations.
  */
 final class OdooConnectionOperations
 {
@@ -207,6 +209,21 @@ final class OdooConnectionOperations
         $this->authorize($actor);
 
         return app(OdooOutbox::class)->retryFailed();
+    }
+
+    /**
+     * "Retry" on one order whose sending to Odoo failed: back to the queue with its attempts reset (the scheduler
+     * sends it within a minute; nothing calls Odoo here). False when the order has no failed sending.
+     *
+     * @throws AuthorizationException when the actor is not an administrator
+     */
+    public function retryOrder(User $actor, Order $order): bool
+    {
+        $this->authorize($actor);
+        $outbox = app(OdooOutbox::class);
+        $entry = $outbox->forOrder($order);
+
+        return $entry !== null && $outbox->retry($entry);
     }
 
     /** Days until the API key expires as the administrator noted it; null without a date. Negative when expired. */

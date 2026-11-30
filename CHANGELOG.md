@@ -13,7 +13,8 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
 - Todo lo que va a Odoo pasa por una cola propia (`odoo_outbox`): si Odoo no responde, el pedido y la consulta se guardan igual y se reintentan (1, 5, 15, 60 y 240 min, hasta 8 intentos). El pedido muestra «Enviado (S00042)», pendiente o el error con «Reintentar»; el detalle del conector, los contadores y «Reintentar los que fallaron».
 - Avisos en la tarjeta y en el detalle, sin depender del correo: API key por vencer (14 días antes) o vencida, «Odoo no responde» tras `cms.odoo.failing_runs_before_alert` sincronizaciones fallidas seguidas, envíos con error; «Importando: N de M» durante la primera importación.
 - Comandos `odoo:sync-catalog` y `odoo:send-outbox`, programados cada minuto; tablas `odoo_links`, `odoo_sync_cursors` y `odoo_outbox`.
-- MCP: `connectors_list`/`connectors_get` devuelven `odoo_status` (conexión, funciones, última corrida del catálogo, cola, días para vencer la key) sin la API key.
+- Catálogo: lo que sale del filtro en Odoo pasa a borrador y, si estaba publicado, se vuelve a publicar cuando vuelve; los datos del pedido (entrega, pago, nota del cliente) van en una línea de nota del pedido, sin tocar los términos y condiciones de la empresa.
+- MCP: `connectors_list`/`connectors_get` devuelven `odoo_status` (conexión, funciones, última corrida del catálogo, cola, días para vencer la key) sin la API key; `connectors_update` cambia también la conexión, con las mismas reglas que el panel, y `odoo_test`, `odoo_sync` y `odoo_retry` son «Probar conexión», «Sincronizar ahora/todo» y «Reintentar».
 - Documentación: `docs/operations/odoo.md` (requisitos, API key, funciones, cola, comandos, MCP, seguridad y lo que falta verificar contra un Odoo real).
 ## 1.5.1 - 2026-11-30
 

@@ -29,7 +29,9 @@ use Illuminate\Validation\ValidationException;
  * Writes go through ProductOperations with OdooCatalogSync::actor() (editorial history and revisions, no person as
  * author); stock goes through OdooStockSync with the query builder, like StockLedger: it is not an editorial change.
  * A template that left the filter (archived, not for sale, unpublished in Odoo, outside the chosen category) turns the
- * product into a draft: it is never deleted, orders point at it.
+ * product into a draft: it is never deleted, orders point at it. When the connector drafted a published product (its
+ * link keeps `drafted_at`), the product is published again once the template is back in the filter (if it is still a
+ * draft); a product that was already a draft when its template left stays one.
  *
  * @phpstan-import-type CatalogContext from OdooCatalogSync
  */
@@ -96,7 +98,7 @@ final class OdooProductMapper
             if ($product->status === 'draft') {
                 return $nothing;
             }
-            $this->products->unpublish(OdooCatalogSync::actor(), $product);
+            $this->draft($link, $product);
 
             return ['outcome' => self::OUTCOME_DRAFTED, 'product' => $product->fresh()] + $nothing;
         }
@@ -129,6 +131,11 @@ final class OdooProductMapper
             }
             $outcome = self::OUTCOME_UPDATED;
         }
+        // Back in the filter after the connector drafted it: published again if it is still a draft.
+        if ($link?->drafted_at !== null && $product->status === 'draft') {
+            $product = $this->products->publish(OdooCatalogSync::actor(), $product);
+            $outcome = self::OUTCOME_UPDATED;
+        }
         // Edited on the site (keep_manual): the old fingerprint stays, so it keeps counting as edited.
         $this->saveLinks($product, $template, $desired, $byConnector ? ($ownsContent ? true : $link->fingerprint) : null);
         if ($ownsContent && $desired['has_variants'] && $desired['track_stock']) {
@@ -139,6 +146,19 @@ final class OdooProductMapper
         }
 
         return ['outcome' => $outcome, 'product' => $product->fresh(), 'owns_content' => $ownsContent, 'edited_on_site' => $editedOnSite && $context['owner'] !== 'odoo'];
+    }
+
+    /**
+     * The template left the catalog (or Odoo): the product becomes a draft. A published one is marked on its link
+     * (`drafted_at`) so it is published again when the template comes back.
+     */
+    public function draft(OdooLink $link, Product $product): void
+    {
+        $wasPublished = $product->status === 'published';
+        $this->products->unpublish(OdooCatalogSync::actor(), $product);
+        if ($wasPublished) {
+            $link->forceFill(['drafted_at' => now()])->save();
+        }
     }
 
     /**
@@ -157,13 +177,14 @@ final class OdooProductMapper
     }
 
     /**
-     * What Odoo says this product is. Variant rows carry the `product.product` id in `odoo_id`.
+     * What Odoo says this product is. Variant rows carry the `product.product` id in `odoo_id`; a single-variant
+     * template carries the id of its active variant in `variant_odoo_id`.
      *
      * @param  array<string, mixed>  $template
      * @param  list<array<string, mixed>>  $active
      * @param  array<int, array<string, mixed>>  $values
      * @param  CatalogContext  $context
-     * @return array{title: string, excerpt: string|null, description: string|null, sku: string|null, has_variants: bool, track_stock: bool, price_amount: int, stock: int|null, variants: list<array{odoo_id: int, sku: string|null, name: string, attributes_json: array<string, string>|null, price_amount: int, stock: int|null}>}
+     * @return array{title: string, excerpt: string|null, description: string|null, sku: string|null, has_variants: bool, track_stock: bool, price_amount: int, stock: int|null, variant_odoo_id: int|null, variants: list<array{odoo_id: int, sku: string|null, name: string, attributes_json: array<string, string>|null, price_amount: int, stock: int|null}>}
      */
     public function desired(array $template, array $active, array $values, array $context): array
     {
@@ -202,6 +223,7 @@ final class OdooProductMapper
             'track_stock' => $tracks,
             'price_amount' => $hasVariants ? min(array_column($rows, 'price_amount')) : $rows[0]['price_amount'],
             'stock' => $hasVariants || ! $tracks ? null : $rows[0]['stock'],
+            'variant_odoo_id' => $hasVariants ? null : $rows[0]['odoo_id'],
             'variants' => $hasVariants ? $rows : [],
         ];
     }
@@ -463,12 +485,14 @@ final class OdooProductMapper
                 'odoo_write_date' => $template['write_date'] ?? null,
                 'fingerprint' => $fingerprint === true ? $this->fingerprint($product) : (is_string($fingerprint) ? $fingerprint : null),
                 'missing_at' => null,
+                'drafted_at' => null,
             ],
         );
 
         $pairs = [];
         if (! $product->has_variants) {
-            $single = $desired['variants'][0]['odoo_id'] ?? (int) (((array) ($template['product_variant_ids'] ?: []))[0] ?? 0);
+            // The active variant: `product_variant_ids` also lists archived ones (read with active_test false).
+            $single = (int) ($desired['variant_odoo_id'] ?? $desired['variants'][0]['odoo_id'] ?? 0);
             if ($single > 0) {
                 $pairs[$single] = [OdooLink::LOCAL_PRODUCT, $product->id];
             }

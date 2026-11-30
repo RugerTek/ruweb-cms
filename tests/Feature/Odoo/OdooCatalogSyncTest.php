@@ -15,6 +15,7 @@ use App\Services\Odoo\Catalog\OdooCatalogSync;
 use App\Services\Products\ProductOperations;
 use App\Support\SiteUrl;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\FakeOdooClient;
 use Tests\TestCase;
@@ -257,27 +258,126 @@ class OdooCatalogSyncTest extends TestCase
 
         $first = $this->sync()->run();
         $this->assertSame('partial', $first['status']);
-        $this->assertSame(2, $first['counts']['created']);
+        // A full batch leaves the records of its last second (the gorra's) for the next one.
+        $this->assertSame(1, $first['counts']['created']);
         $cursor = $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES);
-        $this->assertSame([12, ['total' => 6, 'done' => 2]], [$cursor->cursor_id, $cursor->state_json]);
+        $this->assertSame(['2026-11-20 10:05:00', 0, ['total' => 6, 'done' => 1]], [$cursor->cursor_write_date, $cursor->cursor_id, $cursor->state_json]);
         $this->assertTrue($this->sync()->due(), 'an unfinished run continues in the next minute');
 
         $runs = 1;
-        $created = 2;
+        $created = 1;
         do {
             $result = $this->sync()->run();
             $created += $result['counts']['created'];
             $runs++;
-        } while ($result['status'] === 'partial' && $runs < 30);
+        } while ($result['status'] === 'partial' && $runs < 60);
 
         $this->assertSame('ok', $result['status']);
         $this->assertSame(3, $created);
         $this->assertSame(3, Product::query()->count());
-        // Cursor id of each read of the templates stream: every batch with data was read once (16 = the end, re-read
+        $this->assertSame(['total' => 6, 'done' => 6], $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES)->state_json, 'each template counted once');
+        // Every read of the templates stream starts after a different cursor (the last one is the end, read again
         // empty while the following streams finish).
-        $cursors = array_map(fn (array $call) => $call['args']['domain'][4][2] ?? 0, array_values(array_filter(
-            $this->odoo->calls('search_read'), fn (array $call) => $call['model'] === 'product.template' && ($call['args']['order'] ?? null) !== null)));
-        $this->assertSame([0 => 1, 12 => 1, 14 => 1], array_diff_key(array_count_values($cursors), [16 => true]), 'no batch of templates is read twice');
+        $domains = array_map(fn (array $call) => json_encode($call['args']['domain']), array_values(array_filter(
+            $this->odoo->calls('search_read'), fn (array $call) => $call['model'] === 'product.template' && ($call['args']['order'] ?? null) === 'write_date asc, id asc')));
+        $end = end($domains);
+        $this->assertSame([], array_filter(array_count_values(array_filter($domains, fn (string $domain) => $domain !== $end)), fn (int $reads) => $reads > 1), 'no batch of templates is read twice');
+    }
+
+    public function test_more_products_than_a_batch_saved_in_the_same_second_are_all_read(): void
+    {
+        // Odoo stores write_date with microseconds and sends it cut to the second. Saved in the same second (an import,
+        // a mass edit) in an order that is not the id's: the cursor must not loop over the first batch.
+        config(['cms.odoo.batch_size' => 2]);
+        foreach ([11 => '900000', 12 => '700000', 13 => '500000', 14 => '300000', 15 => '200000', 16 => '100000'] as $id => $micro) {
+            $this->odoo->stamp('product.template', $id, '2026-11-29 18:00:00.'.$micro);
+        }
+
+        $result = $this->sync()->run();
+
+        $this->assertSame('ok', $result['status']);
+        $this->assertSame(3, $result['counts']['created']);
+        $cursor = $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES);
+        $this->assertSame(['2026-11-29 18:00:00', 16, ['total' => 6, 'done' => 6]], [$cursor->cursor_write_date, $cursor->cursor_id, $cursor->state_json]);
+
+        // A later edit in Odoo, in another second, is still found.
+        $this->odoo->touch('product.template', 12, ['list_price' => 70000.0]);
+        $this->assertSame('ok', $this->sync()->run()['status']);
+        $this->assertSame(70000, $this->product(12)->price_amount->amount);
+    }
+
+    public function test_a_single_variant_product_is_paired_with_its_active_variant(): void
+    {
+        // The gorra's first variant in Odoo was archived when an attribute was removed; 121 is the one on sale.
+        $old = $this->odoo->create('product.product', ['product_tmpl_id' => 12, 'name' => 'Gorra Trucker Ñandutí', 'default_code' => 'GOR-TRK-V1',
+            'barcode' => false, 'price_extra' => 0.0, 'product_template_attribute_value_ids' => [], 'sale_ok' => true, 'image_variant_1920' => false]);
+        $this->odoo->archive('product.product', $old);
+        $this->odoo->touch('product.template', 12, ['product_variant_ids' => [$old, 121]]);
+
+        $this->sync()->run();
+
+        $gorra = $this->product(12);
+        $this->assertSame([OdooLink::LOCAL_PRODUCT, $gorra->id], [$this->link('product.product', 121)->local_type, $this->link('product.product', 121)->local_id]);
+        $this->assertNull(OdooLink::query()->where('odoo_model', 'product.product')->where('odoo_id', $old)->first(), 'orders never send the archived variant');
+        $this->assertSame(14, $gorra->stock);
+    }
+
+    public function test_an_error_of_the_site_ends_the_run_as_failed_and_keeps_the_cursor(): void
+    {
+        Event::listen('eloquent.creating: '.Product::class, fn () => throw new \RuntimeException('disk full'));
+
+        $result = $this->sync()->run();
+
+        $this->assertSame('failed', $result['status']);
+        $this->assertSame('unexpected', $result['errors'][0]['code']);
+        $main = $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES);
+        $this->assertSame(['failed', null, null, 0], [$main->last_status, $main->cursor_write_date, $main->requested_at, $main->consecutive_failures]);
+        $this->assertFalse($this->sync()->due(), 'tried again in sync_every_minutes, not every minute');
+        $this->assertSame(__('odoo_sync.error_unexpected'), OdooCatalogSync::errorMessage($result['errors'][0]));
+    }
+
+    public function test_a_reconciliation_cut_by_time_goes_on_from_where_it_stopped(): void
+    {
+        $this->sync()->run();
+        $reconcile = $this->sync()->cursor(OdooSyncCursor::STREAM_RECONCILE);
+        $reconcile->forceFill(['full_requested_at' => now(), 'state_json' => ['resume' => ['template' => 12, 'variant' => 0, 'templates_done' => false]]])->save();
+        $before = count($this->odoo->calls());
+
+        $this->assertSame('ok', $this->sync()->run()['status']);
+
+        $checked = array_values(array_map(fn (array $call) => $call['args']['ids'], array_filter(array_slice($this->odoo->calls(), $before),
+            fn (array $call) => $call['method'] === 'read' && $call['model'] === 'product.template' && $call['args']['fields'] === ['write_date'])));
+        $this->assertSame([[13]], $checked, 'only the links after the last one checked by the pass that stopped');
+        $reconcile->refresh();
+        $this->assertSame([null, null, 'ok'], [$reconcile->state_json, $reconcile->full_requested_at, $reconcile->last_status]);
+
+        $reconcile->forceFill(['state_json' => ['resume' => ['template' => 12]]])->save();
+        $this->sync()->requestFull();
+        $this->assertNull($reconcile->fresh()->state_json, '«Sincronizar todo» checks everything again');
+    }
+
+    public function test_a_product_drafted_by_the_sync_is_published_again_when_it_comes_back(): void
+    {
+        $this->connect(['publish_on_import' => true]);
+        $this->sync()->run();
+        app(ProductOperations::class)->unpublish($this->admin, $this->product(13));
+        foreach ([12, 13] as $id) {
+            $this->odoo->touch('product.template', $id, ['is_published' => false]);
+        }
+        $this->odoo->archive('product.template', 11);
+        $this->sync()->run();
+        $this->assertSame(['draft', 'draft', 'draft'], [$this->product(11)->status, $this->product(12)->status, $this->product(13)->status]);
+
+        foreach ([12, 13] as $id) {
+            $this->odoo->touch('product.template', $id, ['is_published' => true]);
+        }
+        $this->odoo->touch('product.template', 11, ['active' => true]);
+        $this->sync()->run();
+
+        $this->assertSame('published', $this->product(11)->status);
+        $this->assertSame('published', $this->product(12)->status);
+        $this->assertSame('draft', $this->product(13)->status, 'drafted on the site before: it stays a draft');
+        $this->assertNull($this->link('product.template', 12)->drafted_at);
     }
 
     public function test_another_currency_imports_nothing(): void
@@ -343,6 +443,17 @@ class OdooCatalogSyncTest extends TestCase
         $variants = $this->product(11)->variants->pluck('stock', 'sku')->all();
         $this->assertSame(3, $variants['REM-BAS-L-NEG']);
         $this->assertSame(0, $variants['REM-BAS-S-BLA']);
+    }
+
+    public function test_stock_of_the_chosen_warehouse_on_odoo_16(): void
+    {
+        // Odoo 16 reads the warehouse from the context key `warehouse`, later versions from `warehouse_id`.
+        $this->odoo->withVersion('16.0');
+        $this->connect(['warehouse_id' => 2]);
+
+        $this->sync()->run();
+
+        $this->assertSame(4, $this->product(12)->stock);
     }
 
     public function test_without_the_inventory_app_stock_is_not_tracked(): void

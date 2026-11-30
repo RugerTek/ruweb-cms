@@ -26,6 +26,8 @@ return new class extends Migration
             $table->string('fingerprint', 64)->nullable();
             $table->string('image_hash', 64)->nullable();
             $table->timestamp('missing_at')->nullable();
+            // A published product the connector turned into a draft: published again when its template comes back.
+            $table->timestamp('drafted_at')->nullable();
             $table->timestamps();
 
             $table->unique(['odoo_model', 'odoo_id']);

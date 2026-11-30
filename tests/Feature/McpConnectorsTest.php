@@ -375,4 +375,61 @@ class McpConnectorsTest extends TestCase
             $this->assertStringNotContainsString($ciphertext, (string) $body);
         }
     }
+
+    public function test_odoo_connection_settings_go_through_the_panel_operation(): void
+    {
+        config(['cms.connectors' => ['odoo' => OdooConnector::class]]);
+        $this->useShop('off');
+        $revision = fn () => $this->rpcData($this->rpc('connectors_get', ['connector' => 'odoo']))['data']['revision'];
+        OdooSyncCursor::query()->create(['stream' => OdooSyncCursor::STREAM_CONNECTION, 'last_status' => 'ok', 'state_json' => ['version' => '19.0']]);
+
+        $data = $this->rpcData($this->rpc('connectors_update', ['connector' => 'odoo', 'expected_revision' => $revision(), 'settings' => [
+            'url' => 'acme.odoo.com/odoo/sales', 'database' => 'acme-main', 'login' => 'web@acme.com.py', 'sync_every_minutes' => '30',
+        ]]))['data'];
+
+        $this->assertSame(['https://acme.odoo.com', 'acme-main', 'web@acme.com.py', '30'], [$data['settings']['url'], $data['settings']['database'], $data['settings']['login'], $data['settings']['sync_every_minutes']]);
+        $this->assertNull(OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->value('last_status'), 'the last test described another Odoo');
+
+        $this->rpc('connectors_update', ['connector' => 'odoo', 'expected_revision' => $revision(), 'settings' => ['url' => 'http://acme.odoo.com']])
+            ->assertOk()->assertJsonPath('error.code', -32602);
+        $this->assertSame('https://acme.odoo.com', $this->rpcData($this->rpc('connectors_get', ['connector' => 'odoo']))['data']['settings']['url']);
+    }
+
+    public function test_odoo_card_actions_are_tools_with_the_panel_operations(): void
+    {
+        config(['cms.connectors' => ['odoo' => OdooConnector::class]]);
+        $this->useShop('off');
+        $odoo = ['odoo_test', 'odoo_sync', 'odoo_retry'];
+        $tools = array_column($this->postJson('/mcp/rpc', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->assertOk()->json('result.tools'), 'name');
+        $this->assertSame($odoo, array_values(array_intersect($tools, $odoo)));
+        $this->assertSame([], array_values(array_intersect($odoo, EnforceMcpScopes::reads())));
+
+        // «Probar conexión» without an API key: answered and stored, never thrown.
+        $test = $this->rpcData($this->rpc('odoo_test'))['data'];
+        $this->assertSame([false, 'not_configured', false], [$test['ok'], $test['error']['reason'], $test['odoo_status']['connected']]);
+        $this->assertSame(OdooSyncCursor::STATUS_FAILED, OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->value('last_status'));
+
+        $sync = $this->rpcData($this->rpc('odoo_sync', ['full' => true]))['data'];
+        $this->assertSame([true, true], [$sync['requested'], $sync['full']]);
+        $this->assertNotNull(OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_RECONCILE)->value('full_requested_at'));
+        $this->postJson('/mcp/connectors/odoo/sync')->assertOk()->assertJsonPath('data.full', false);
+        $this->assertNotNull(OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_TEMPLATES)->value('requested_at'));
+
+        OdooOutboxEntry::query()->create(['kind' => 'lead', 'local_id' => 1, 'reference' => 'lead-1', 'status' => 'failed', 'attempts' => 8]);
+        $this->assertSame(1, $this->rpcData($this->rpc('odoo_retry'))['data']['queued']);
+        $this->assertSame(OdooOutboxEntry::STATUS_PENDING, OdooOutboxEntry::query()->value('status'));
+
+        foreach (['read-only', 'draft-only'] as $scope) {
+            $this->as($this->admin, $scope);
+            foreach ($odoo as $tool) {
+                $this->rpc($tool)->assertOk()->assertJsonPath('error.code', -32003);
+            }
+            $this->postJson('/mcp/connectors/odoo/retry')->assertForbidden();
+        }
+        $this->as(User::factory()->create(['role' => 'editor']));
+        foreach ($odoo as $tool) {
+            $this->rpc($tool)->assertOk()->assertJsonPath('error.code', -32003);
+        }
+        $this->postJson('/mcp/connectors/odoo/sync')->assertForbidden();
+    }
 }

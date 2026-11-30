@@ -20,7 +20,8 @@ use Illuminate\Support\Facades\Lang;
  *    template); an item without a pair is looked up by its SKU (`default_code`) when exactly one Odoo product has it.
  *    Otherwise the order fails as "product not linked": a product is never invented. Taxes are not sent (Odoo puts
  *    the product's own). Shipping becomes a line with the panel's "Shipping product" or, without one, a note line.
- *    The delivery address, payment method and customer notes go in the order's `note`.
+ *    The delivery address, payment method and customer notes go in a last note line (`display_type` line_note), never
+ *    in the order's `note`: since Odoo 16 that field is the company's «Terms and conditions» printed on the quotation.
  * 4. `confirm_orders` on → `action_confirm` (Odoo then reserves stock and starts its own flow); off (default) → the
  *    order stays a quotation for the seller to confirm. A quotation found in step 1 is confirmed then if still draft.
  * 5. The total Odoo computed is compared with the site's: a difference (taxes not included in the price, shipping
@@ -60,7 +61,6 @@ final class OdooOrderSender
             'partner_id' => $partner,
             'client_order_ref' => $order->number,
             'origin' => 'Ruweb '.$order->number,
-            'note' => $this->note($order),
             'order_line' => $this->lines($order, $client, $settings),
         ];
         if ($order->placed_at !== null) {
@@ -117,6 +117,7 @@ final class OdooOrderSender
                 // Odoo requires product, quantity and price empty on a note line: the cost is written in its text.
                 : [0, 0, ['display_type' => 'line_note', 'name' => $name.': '.MoneyHelper::format($order->shipping_amount), 'product_uom_qty' => 0, 'price_unit' => 0]];
         }
+        $lines[] = [0, 0, ['display_type' => 'line_note', 'name' => $this->note($order), 'product_uom_qty' => 0, 'price_unit' => 0]];
 
         return $lines;
     }
@@ -149,7 +150,7 @@ final class OdooOrderSender
         return collect([$item->title, $item->variant_name])->filter(fn ($part) => filled($part))->implode(' - ');
     }
 
-    /** The order's `note` (an HTML field in Odoo): delivery, payment method and the customer's notes, escaped. */
+    /** Text of the last note line, one paragraph per line: delivery, payment method and the customer's notes. */
     private function note(Order $order): string
     {
         $paragraphs = [__('odoo_outbox.note_order', ['number' => $order->number])];
@@ -174,6 +175,7 @@ final class OdooOrderSender
             $paragraphs[] = __('odoo_outbox.note_customer_notes', ['notes' => $order->notes]);
         }
 
-        return implode('', array_map(fn (string $text) => '<p>'.nl2br(e($text), false).'</p>', $paragraphs));
+        // A line's name is plain text: Odoo escapes it when it shows or prints the order.
+        return implode("\n", $paragraphs);
     }
 }

@@ -324,6 +324,9 @@ class McpServerController extends Controller
         $handlers['connectors_preview'] = fn ($req, $args) => $this->connectors->preview($this->synth($req, $this->without($args, 'connector')), $args['connector']);
         $handlers['connectors_update'] = fn ($req, $args) => $this->connectors->update($this->synth($req, $this->without($args, 'connector')), $args['connector']);
         $handlers['connectors_rotate_token'] = fn ($req, $args) => $this->connectors->rotateToken($this->synth($req, $this->without($args, 'connector')), $args['connector']);
+        $handlers['odoo_test'] = fn ($req, $args) => $this->connectors->odooTest($this->synth($req));
+        $handlers['odoo_sync'] = fn ($req, $args) => $this->connectors->odooSync($this->synth($req, $args));
+        $handlers['odoo_retry'] = fn ($req, $args) => $this->connectors->odooRetry($this->synth($req, $args));
 
         foreach (['versions', 'version', 'diff', 'reviews'] as $action) {
             $handlers['content_'.$action] = fn ($req, $args) => $this->content->editorialRead($this->synth($req, $args), $args['type'], $args['id'], $action);

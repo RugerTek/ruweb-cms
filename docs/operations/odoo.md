@@ -90,11 +90,14 @@ is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it.
 - Variants: one site variant per active `product.product` («Size: M / Colour: Blue»); images: the template's
   `image_1920`, downloaded only when it changed, up to `cms.odoo.image_max_bytes`.
 - Archived, no longer for sale, outside the filter or deleted in Odoo → **draft** on the site (never deleted: orders
-  point to them). Deletions are found by the daily reconciliation or «Sincronizar todo».
+  point to them). A product the sync turned from published into a draft is published again when it comes back to the
+  filter; one that was already a draft stays one. Deletions are found by the daily reconciliation (on a large catalog
+  it goes on over several runs) or «Sincronizar todo».
 - Runs read in batches of `cms.odoo.batch_size` (50) after a `(write_date, id)` cursor saved after each batch, and
-  stop after `cms.odoo.run_seconds` (40): a large first import spreads over several minutes and the panel shows
-  «Importando: 120 de 340». Writes go through `ProductOperations` with the system author «Odoo»; stock through the
-  query builder like `StockLedger`.
+  stop after `cms.odoo.run_seconds` (40). Odoo sends `write_date` cut to the second, so a second holding more records
+  than a batch (an import, a mass edit) is read by id. A large first import spreads over several minutes and the
+  panel shows «Importando: 120 de 340». Writes go through `ProductOperations` with the system author «Odoo»; stock
+  through the query builder like `StockLedger`.
 
 ### Website orders (site → Odoo)
 
@@ -106,7 +109,9 @@ is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it.
 - **Confirm in Odoo** (`confirm_orders`, off): off leaves a **quotation**; on calls `action_confirm` (Odoo reserves
   stock and starts its deliveries and invoices).
 - **Shipping product** (`shipping_product_id`): an Odoo service product for the shipping line; without it the cost is
-  written in the order note and Odoo's total ends lower (the order shows «total differs»).
+  written in a note line and Odoo's total ends lower (the order shows «total differs»).
+- Delivery address, payment method and the customer's notes go in a last note line of the order (`line_note`), never in
+  the order's `note`: since Odoo 16 that is the company's «Terms and conditions», printed on the quotation.
 - **Sales team** (`orders_team_id`), optional.
 - Idempotent: before creating, it looks for a `sale.order` with `client_order_ref` = the site's order number. The
   customer is looked up by email (`=ilike`) and created only when missing (country `cms.odoo.country`, PY); an existing
@@ -174,8 +179,11 @@ when it is resolved).
 `missing_modules` per feature), `catalog` (`status`, `last_run_at`, `last_success_at`, `requested`, `progress`,
 `counts`, `errors` as texts, `consecutive_failures`, `failing`), `queue` (`pending`, `failed`), `api_key_saved`,
 `api_key_expires_on`, `api_key_days_left`, `api_key_warning` and `api_key_location`. It is read-only and never asks
-Odoo anything. `connectors_update` can change the features and their settings (validated by `rules()`), not the API key.
-**Saving the API key, «Probar conexión», «Sincronizar ahora» and «Reintentar» exist only in the panel.**
+Odoo anything. `connectors_update` can change the features and their settings (validated by `rules()`) and the
+connection (through `OdooConnectionOperations::saveConnection()`, like the panel), never the API key. The card's
+actions are the tools `odoo_test` («Probar conexión»), `odoo_sync {full?}` («Sincronizar ahora» / «Sincronizar todo»)
+and `odoo_retry {order_id?}` («Reintentar» one order or every failed sending), with the same operations as the panel.
+**Saving the API key exists only in the panel.**
 
 ## Security
 

@@ -37,6 +37,23 @@ class ToolRegistry
             ...self::redirectTools(),
             // Admin > Connectors exists on every site, so its tools do too (docs/operations/mcp.md#connectors).
             ...self::connectorTools(),
+            ...self::odooTools(),
+        ];
+    }
+
+    /** The Odoo card's actions (docs/operations/odoo.md#mcp); its status is `odoo_status` in connectors_get. */
+    private static function odooTools(): array
+    {
+        $tool = fn ($name, $description, $properties) => ['name' => 'odoo_'.$name, 'description' => $description.' Administrator only, full credential scope. The Odoo API key is set only in the admin panel and never returned.', 'inputSchema' => ['type' => 'object', 'properties' => $properties ?: new \stdClass, 'required' => []]];
+
+        return [
+            $tool('test', '«Probar conexión»: asks Odoo now with the saved connection (version, transport, installed apps, permissions) and stores the result. Answers ok, error (reason and message, never Odoo\'s raw answer) and odoo_status.', []),
+            $tool('sync', '«Sincronizar ahora»: the catalog (products, prices, stock, images) is read from Odoo within a minute by the scheduler; full: true is «Sincronizar todo» (every product read again, then products deleted or archived in Odoo become drafts). Answers odoo_status.', [
+                'full' => ['type' => 'boolean', 'description' => 'Read every product again and reconcile. Default false.'],
+            ]),
+            $tool('retry', '«Reintentar»: puts the failed sending of one order (order_id) back in the queue to Odoo, or without order_id every failed order and contact form. The scheduler sends them within a minute. Answers queued and odoo_status.', [
+                'order_id' => ['type' => 'integer', 'minimum' => 1],
+            ]),
         ];
     }
 

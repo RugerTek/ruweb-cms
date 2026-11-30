@@ -11,12 +11,16 @@ use App\Connectors\Meta\Connect\MetaConnectionStore;
 use App\Connectors\Meta\MetaCatalogConnector;
 use App\Connectors\MetaPixel\MetaPixelConnector;
 use App\Connectors\Odoo\OdooConnector;
+use App\Connectors\Odoo\OdooErrorReason;
 use App\Contracts\Connectors\FeedConnector;
 use App\Exceptions\RevisionConflict;
 use App\Models\Connector;
+use App\Models\OdooSyncCursor;
+use App\Models\Order;
 use App\Models\User;
 use App\Services\AmibaChat\AmibaChat;
 use App\Services\Connectors\ConnectorOperations;
+use App\Services\Connectors\Odoo\OdooConnectionOperations;
 use App\Services\Connectors\Odoo\OdooStatus;
 use App\Services\Marketing\MetaPixel;
 use App\Support\ShopModule;
@@ -37,7 +41,8 @@ use Illuminate\Validation\Validator as ValidatorInstance;
  * `meta_connection` (mode, business, catalog, «termina en»), never the Graph token. The Amiba chatbot's widget handle is
  * public (it is in the HTML of every page), so it is returned in `amiba_chat`; a pasted snippet is accepted as `handle`.
  * Odoo reports `odoo_status` (OdooStatus::summary(): connection, features, catalog run, outbox, API key expiry), never
- * its API key.
+ * its API key; its connection settings go through OdooConnectionOperations like in the panel, and `odoo_test`,
+ * `odoo_sync` and `odoo_retry` are the panel's «Probar conexión», «Sincronizar» and «Reintentar».
  */
 class McpConnectorController extends Controller
 {
@@ -115,10 +120,21 @@ class McpConnectorController extends Controller
         $settings = $validated['settings'] ?? [];
         $ignored = array_values(array_diff(array_map('strval', array_keys($settings)), array_keys($definition->rules())));
 
-        DB::transaction(function () use ($user, $connector, $validated, $settings) {
+        DB::transaction(function () use ($user, $connector, $definition, $validated, $settings) {
             $this->checkRevision($connector, $validated['expected_revision']);
+            $expected = $validated['expected_revision'];
+            $connection = $definition instanceof OdooConnector ? array_intersect_key($settings, array_flip(OdooConnectionOperations::CONNECTION_SETTINGS)) : [];
+            if ($connection !== []) {
+                // Odoo's address, database and login go through the panel's operation: the URL is reduced to an https
+                // origin and the last «Probar conexión» is forgotten. The API key is never set here.
+                $stored = array_intersect_key($this->registry->settings($connector), array_flip(OdooConnectionOperations::CONNECTION_SETTINGS));
+                app(OdooConnectionOperations::class)->saveConnection($user, $connection + $stored, '', $expected);
+                $settings = array_diff_key($settings, $connection);
+                // The revision was checked above, under the lock; this request's own write changed it.
+                $expected = null;
+            }
             if ($settings !== []) {
-                $this->operations->updateSettings($user, $connector, $settings, $validated['expected_revision']);
+                $this->operations->updateSettings($user, $connector, $settings, $expected);
             }
             if (array_key_exists('enabled', $validated)) {
                 filter_var($validated['enabled'], FILTER_VALIDATE_BOOLEAN)
@@ -156,6 +172,63 @@ class McpConnectorController extends Controller
             'revision' => $this->operations->revision($record ?? $this->blank($connector)),
             'feed_url_location' => 'Only in the admin panel: '.$this->panelUrl($connector).' . The previous URL no longer works; paste the new one where the old one was used.',
         ]]);
+    }
+
+    /**
+     * `odoo_test`: the panel's «Probar conexión» (OdooConnectionOperations::test()), which asks Odoo now and stores what
+     * it found. Answers whether it worked, the reason when not (never Odoo's raw answer) and odoo_status; never the key.
+     */
+    public function odooTest(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $this->authorizeAdmin($user);
+        $this->registry->get(OdooConnector::KEY);
+        $row = app(OdooConnectionOperations::class)->test($user);
+        $reason = $row->last_status === OdooSyncCursor::STATUS_OK ? null : OdooErrorReason::tryFrom((string) ($row->last_errors[0]['reason'] ?? ''));
+
+        return response()->json(['data' => [
+            'ok' => $row->last_status === OdooSyncCursor::STATUS_OK,
+            'error' => $reason === null ? null : ['reason' => $reason->value, 'message' => __($reason->message())],
+            'odoo_status' => $this->odooStatus(),
+        ]]);
+    }
+
+    /**
+     * `odoo_sync`: «Sincronizar ahora», or with `full` «Sincronizar todo» (every product read again, then the
+     * reconciliation). Only asks: the scheduler runs the catalog within a minute (OdooConnectionOperations::requestSync()).
+     */
+    public function odooSync(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $this->authorizeAdmin($user);
+        $this->registry->get(OdooConnector::KEY);
+        $validated = Validator::make($request->all(), ['full' => ['sometimes', 'boolean']])->validate();
+        $full = filter_var($validated['full'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        app(OdooConnectionOperations::class)->requestSync($user, $full);
+
+        return response()->json(['data' => ['requested' => true, 'full' => $full, 'odoo_status' => $this->odooStatus()]]);
+    }
+
+    /**
+     * `odoo_retry`: «Reintentar» of one order (`order_id`) or, without it, «Reintentar los que fallaron» (every failed
+     * order and lead). Puts them back in the queue; the scheduler sends them within a minute.
+     */
+    public function odooRetry(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $this->authorizeAdmin($user);
+        $this->registry->get(OdooConnector::KEY);
+        $validated = Validator::make($request->all(), ['order_id' => ['sometimes', 'integer', 'min:1']])->validate();
+        $operations = app(OdooConnectionOperations::class);
+        $message = null;
+        if (isset($validated['order_id'])) {
+            $queued = $operations->retryOrder($user, Order::query()->findOrFail((int) $validated['order_id'])) ? 1 : 0;
+            $message = $queued === 1 ? null : __('odoo_outbox.retry_not_failed');
+        } else {
+            $queued = $operations->retryFailed($user);
+        }
+
+        return response()->json(['data' => ['queued' => $queued, 'message' => $message, 'odoo_status' => $this->odooStatus()]]);
     }
 
     private function authorizeAdmin(?User $user): void
@@ -244,12 +317,12 @@ class McpConnectorController extends Controller
     /**
      * Odoo (docs/operations/odoo.md#mcp): connection found by the last «Probar conexión», features, the last catalog run,
      * the outbox and the days left on the API key (OdooStatus::summary(), read-only, nothing is asked to Odoo). Never the
-     * API key: it is saved, tested and synced only from the panel.
+     * API key: it is saved only from the panel. Testing, syncing and retrying are the `odoo_*` tools.
      */
     private function odooStatus(): array
     {
         return app(OdooStatus::class)->summary() + [
-            'api_key_location' => 'Secret: set only in the admin panel ('.$this->panelUrl(OdooConnector::KEY).'), never through MCP. «Probar conexión», «Sincronizar ahora» and «Reintentar» also run only there.',
+            'api_key_location' => 'Secret: set only in the admin panel ('.$this->panelUrl(OdooConnector::KEY).'), never through MCP. odoo_test, odoo_sync and odoo_retry run «Probar conexión», «Sincronizar» and «Reintentar».',
         ];
     }
 

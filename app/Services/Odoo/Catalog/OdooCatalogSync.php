@@ -10,6 +10,7 @@ use App\Contracts\Connectors\OdooClient;
 use App\Models\OdooSyncCursor;
 use App\Models\User;
 use App\Support\ShopModule;
+use Throwable;
 
 /**
  * Catalog Odoo → site (diseno-odoo.md §4.1), run by `odoo:sync-catalog` from the scheduler (cron every minute on
@@ -25,12 +26,17 @@ use App\Support\ShopModule;
  *    stock).
  *
  * The cursor of a stream is saved after every batch: a run cut by the deadline (status `partial`) or by an error
- * resumes from the last batch without repeating work, and the next minute's run continues right away. The first run
- * (empty cursors) is the full import, spread over as many runs as needed; the `templates` row keeps `total`/`done` in
- * `state_json` for the panel («Importando: 120 de 340»). Applying a record twice writes nothing the second time.
+ * resumes from the last batch without repeating work, and the next minute's run continues right away. Odoo stores
+ * `write_date` with microseconds but sends it cut to the second, so the cursor is `(second, id)`: the records of that
+ * second with a greater id are still to read. A full batch leaves the records of its last second for the next one (the
+ * rest of that second may follow), and a second holding more than a batch (an import, a mass edit) is read by id. The
+ * first run (empty cursors) is the full import, spread over as many runs as needed; the `templates` row keeps
+ * `total`/`done` in `state_json` for the panel («Importando: 120 de 340»). Applying a record twice writes nothing the
+ * second time.
  *
  * A record that cannot be applied is skipped and listed (at most MAX_ERRORS, translated by errorMessage()); Odoo not
- * answering ends the run with `failed`, keeps every cursor and is tried again in `sync_every_minutes`; retryable
+ * answering, or a failure of the site itself (`unexpected`, logged), ends the run with `failed`, keeps every cursor and
+ * is tried again in `sync_every_minutes`; retryable
  * failures in a row are counted in `consecutive_failures` of the `templates` row (`cms.odoo.failing_runs_before_alert`
  * tells the panel when to say Odoo does not answer). A company or pricelist currency other than `cms.shop.currency`
  * stops the run: no price is imported in another currency.
@@ -126,7 +132,8 @@ final class OdooCatalogSync
         foreach ([OdooSyncCursor::STREAM_TEMPLATES, OdooSyncCursor::STREAM_VARIANTS, OdooSyncCursor::STREAM_STOCK] as $stream) {
             $this->cursor($stream)->forceFill(['cursor_write_date' => null, 'cursor_id' => null])->save();
         }
-        $this->cursor(OdooSyncCursor::STREAM_RECONCILE)->forceFill(['full_requested_at' => now()])->save();
+        // A reconciliation cut halfway starts over: everything is checked again.
+        $this->cursor(OdooSyncCursor::STREAM_RECONCILE)->forceFill(['full_requested_at' => now(), 'state_json' => null])->save();
     }
 
     public function cursor(string $stream): OdooSyncCursor
@@ -177,6 +184,13 @@ final class OdooCatalogSync
             $this->error($problem->key, $problem->params);
 
             return $this->finish($main, OdooSyncCursor::STATUS_FAILED, false);
+        } catch (Throwable $exception) {
+            // A failure of the site (database, media, a product write): the run ends as failed instead of staying
+            // «running», the batch's cursor is kept, and the next run is in `sync_every_minutes`, not every minute.
+            report($exception);
+            $this->error('unexpected');
+
+            return $this->finish($main, OdooSyncCursor::STATUS_FAILED, false);
         }
 
         return $this->finish($main, $status, false);
@@ -202,14 +216,15 @@ final class OdooCatalogSync
     }
 
     /**
-     * Context of the stock reads: the chosen warehouse, archived records included.
+     * Context of the stock reads: the chosen warehouse, archived records included. Odoo 16 reads the warehouse from
+     * `warehouse`, later versions from `warehouse_id`; each ignores the other key, so both are sent.
      *
      * @param  CatalogContext  $context
      * @return array<string, mixed>
      */
     public static function stockContext(array $context): array
     {
-        return ['active_test' => false] + ($context['warehouse'] !== null ? ['warehouse' => $context['warehouse']] : []);
+        return ['active_test' => false] + ($context['warehouse'] !== null ? ['warehouse' => $context['warehouse'], 'warehouse_id' => $context['warehouse']] : []);
     }
 
     /**
@@ -352,35 +367,77 @@ final class OdooCatalogSync
             $cursor->save();
         }
 
+        // A second that holds more records than a batch, read by id until it is done.
+        $second = null;
         while (true) {
             if ($this->worked && microtime(true) >= $this->deadline) {
                 $cursor->forceFill(['last_status' => OdooSyncCursor::STATUS_PARTIAL, 'last_finished_at' => now()])->save();
 
                 return OdooSyncCursor::STATUS_PARTIAL;
             }
-            $batch = $this->client->searchRead($model, $this->after($cursor), $fields, $size, 0, self::ORDER, ['active_test' => false]);
-            if ($batch !== []) {
-                $this->worked = true;
-                $handle($batch);
-                $last = end($batch);
-                $cursor->cursor_write_date = (string) $last['write_date'];
-                $cursor->cursor_id = (int) $last['id'];
-                if ($stream === OdooSyncCursor::STREAM_TEMPLATES) {
-                    $state = $cursor->state_json ?? [];
-                    $cursor->state_json = ['total' => (int) ($state['total'] ?? 0), 'done' => (int) ($state['done'] ?? 0) + count($batch)];
+            if ($second !== null) {
+                $from = $cursor->cursor_write_date === $second ? (int) $cursor->cursor_id : 0;
+                $batch = $this->client->searchRead($model, self::inSecond($second, $from), $fields, $size, 0, 'id asc', ['active_test' => false]);
+                if ($batch !== []) {
+                    $this->advance($cursor, $stream, $handle, $batch, $second, (int) end($batch)['id']);
+                } elseif ($from === 0) {
+                    // Odoo no longer finds the second it just listed (edited meanwhile): the deadline still ends the run.
+                    $this->worked = true;
                 }
-                $cursor->save();
-            }
-            if (count($batch) < $size) {
-                $cursor->forceFill(['last_status' => OdooSyncCursor::STATUS_OK, 'last_finished_at' => now(), 'last_success_at' => now()])->save();
+                $second = count($batch) < $size ? null : $second;
 
-                return OdooSyncCursor::STATUS_OK;
+                continue;
             }
+
+            $batch = $this->client->searchRead($model, $this->after($cursor), $fields, $size, 0, self::ORDER, ['active_test' => false]);
+            if ($batch === []) {
+                return $this->streamDone($cursor);
+            }
+            $last = self::second(end($batch)['write_date']);
+            $inLast = array_filter($batch, fn (array $record) => self::second($record['write_date']) === $last);
+            if (count($batch) < $size) {
+                // Everything after the cursor: the records of the last second are all here.
+                $this->advance($cursor, $stream, $handle, $batch, $last, max(array_map(fn (array $record) => (int) $record['id'], $inLast)));
+
+                return $this->streamDone($cursor);
+            }
+            if (count($inLast) === count($batch)) {
+                $second = $last;
+
+                continue;
+            }
+            // The last second may go on in the next batch, in an order by id this one cannot tell: it is read there.
+            $this->advance($cursor, $stream, $handle, array_values(array_diff_key($batch, $inLast)), $last, 0);
         }
     }
 
     /**
-     * Records after the cursor in `write_date asc, id asc` order.
+     * Applies a batch and moves the cursor to `($second, $id)`.
+     *
+     * @param  list<array<string, mixed>>  $batch
+     */
+    private function advance(OdooSyncCursor $cursor, string $stream, \Closure $handle, array $batch, string $second, int $id): void
+    {
+        $this->worked = true;
+        $handle($batch);
+        $cursor->cursor_write_date = $second;
+        $cursor->cursor_id = $id;
+        if ($stream === OdooSyncCursor::STREAM_TEMPLATES) {
+            $state = $cursor->state_json ?? [];
+            $cursor->state_json = ['total' => (int) ($state['total'] ?? 0), 'done' => (int) ($state['done'] ?? 0) + count($batch)];
+        }
+        $cursor->save();
+    }
+
+    private function streamDone(OdooSyncCursor $cursor): string
+    {
+        $cursor->forceFill(['last_status' => OdooSyncCursor::STATUS_OK, 'last_finished_at' => now(), 'last_success_at' => now()])->save();
+
+        return OdooSyncCursor::STATUS_OK;
+    }
+
+    /**
+     * Records after the cursor `(second, id)`: from the next second on, and those of the cursor's second with a greater id.
      *
      * @return list<mixed>
      */
@@ -389,8 +446,30 @@ final class OdooCatalogSync
         if ($cursor->cursor_write_date === null) {
             return [];
         }
+        $second = self::second($cursor->cursor_write_date);
 
-        return ['|', ['write_date', '>', $cursor->cursor_write_date], '&', ['write_date', '=', $cursor->cursor_write_date], ['id', '>', (int) $cursor->cursor_id]];
+        return ['|', ['write_date', '>=', self::nextSecond($second)], '&', '&', ['write_date', '>=', $second], ['write_date', '<', self::nextSecond($second)], ['id', '>', (int) $cursor->cursor_id]];
+    }
+
+    /**
+     * The records of one second with an id above $after (read `id asc`).
+     *
+     * @return list<mixed>
+     */
+    private static function inSecond(string $second, int $after): array
+    {
+        return [['write_date', '>=', $second], ['write_date', '<', self::nextSecond($second)], ['id', '>', $after]];
+    }
+
+    /** `Y-m-d H:i:s` of a `write_date` as Odoo sends it (UTC, already cut to the second). */
+    private static function second(mixed $writeDate): string
+    {
+        return substr((string) $writeDate, 0, 19);
+    }
+
+    private static function nextSecond(string $second): string
+    {
+        return (new \DateTimeImmutable($second, new \DateTimeZone('UTC')))->modify('+1 second')->format('Y-m-d H:i:s');
     }
 
     /**
@@ -464,13 +543,15 @@ final class OdooCatalogSync
             return OdooSyncCursor::STATUS_PARTIAL;
         }
         $row->forceFill(['last_started_at' => now(), 'last_status' => OdooSyncCursor::STATUS_RUNNING])->save();
-        $result = $this->reconciler->reconcile($context, $this->worked ? $this->deadline : max($this->deadline, microtime(true) + 1));
+        // A pass cut by the deadline goes on from where it stopped, so a large catalog finishes it over several runs.
+        $from = (array) (($row->state_json ?? [])['resume'] ?? []);
+        $result = $this->reconciler->reconcile($context, $this->worked ? $this->deadline : max($this->deadline, microtime(true) + 1), $from);
         $this->worked = true;
         $this->counts['drafted'] += $result['counts']['drafted'];
         $this->counts['missing'] += $result['counts']['missing'];
         $this->counts['stock_updated'] += $result['counts']['stock_updated'];
         $status = $result['complete'] ? OdooSyncCursor::STATUS_OK : OdooSyncCursor::STATUS_PARTIAL;
-        $row->forceFill(['last_status' => $status, 'last_finished_at' => now(), 'last_counts' => $result['counts']]
+        $row->forceFill(['last_status' => $status, 'last_finished_at' => now(), 'last_counts' => $result['counts'], 'state_json' => $result['complete'] ? null : ['resume' => $result['from']]]
             + ($result['complete'] ? ['last_success_at' => now(), 'full_requested_at' => null] : []))->save();
 
         return $status;

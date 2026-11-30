@@ -12,6 +12,7 @@ use App\Http\Middleware\EnsureShopCatalog;
 use App\Listeners\Odoo\QueueOrderForOdoo;
 use App\Models\Connector;
 use App\Models\Locale;
+use App\Models\McpApiKey;
 use App\Models\OdooLink;
 use App\Models\OdooOutboxEntry;
 use App\Models\Order;
@@ -100,7 +101,10 @@ class OdooOrderOutboxTest extends TestCase
         $line = $this->odoo->records('sale.order.line')[$sale['order_line'][0]];
         $this->assertSame([131, 2, 189000, 'Termo Acero Inoxidable 1 L'], [$line['product_id'], $line['product_uom_qty'], $line['price_unit'], $line['name']]);
         $this->assertArrayNotHasKey('tax_ids', $line, 'Odoo applies the product taxes');
-        $this->assertStringContainsString('retiro en el local', $sale['note']);
+        $this->assertArrayNotHasKey('note', $sale, 'the company\'s terms and conditions stay');
+        $note = $this->odoo->records('sale.order.line')[end($sale['order_line'])];
+        $this->assertSame(['line_note', 0, 0], [$note['display_type'], $note['product_uom_qty'], $note['price_unit']]);
+        $this->assertStringContainsString('retiro en el local', $note['name']);
 
         $entry->refresh();
         $this->assertSame(OdooOutboxEntry::STATUS_SENT, $entry->status);
@@ -284,8 +288,9 @@ class OdooOrderOutboxTest extends TestCase
         $note = $this->odoo->records('sale.order.line')[$sale['order_line'][1]];
         $this->assertSame(['line_note', 0, 0], [$note['display_type'], $note['product_uom_qty'], $note['price_unit']]);
         $this->assertStringContainsString('Gs. 25.000', $note['name']);
-        $this->assertStringContainsString('Av. Mariscal López 1234, Asunción, Central (Portón verde)', $sale['note']);
-        $this->assertStringContainsString('Tocar timbre &lt;2&gt;', $sale['note']);
+        $details = $this->odoo->records('sale.order.line')[$sale['order_line'][2]]['name'];
+        $this->assertStringContainsString('Av. Mariscal López 1234, Asunción, Central (Portón verde)', $details);
+        $this->assertStringContainsString('Tocar timbre <2>', $details, 'plain text: Odoo escapes it');
         $this->assertSame(OdooOutbox::WARNING_TOTAL_MISMATCH, app(OdooOutbox::class)->forOrder($order)->warning);
 
         // With the panel's shipping product (the service 151): totals match.
@@ -379,6 +384,27 @@ class OdooOrderOutboxTest extends TestCase
         // Retrying something that is not failed changes nothing.
         $this->actingAs($admin)->post(route('admin.orders.odoo-retry', $sent))->assertSessionHas('error', __('odoo_outbox.retry_not_failed'));
         $this->assertSame(OdooOutboxEntry::STATUS_SENT, app(OdooOutbox::class)->forOrder($sent)->status);
+    }
+
+    public function test_mcp_retries_one_order_or_every_failed_sending(): void
+    {
+        $this->connect();
+        $failed = CheckoutFixtures::order([[CheckoutFixtures::product(['title' => 'Mate', 'sku' => 'MATE-01']), 1]]);
+        $other = CheckoutFixtures::order([[CheckoutFixtures::product(['title' => 'Yerba', 'sku' => 'YER-01']), 1]]);
+        OrderPlaced::dispatch($failed);
+        OrderPlaced::dispatch($other);
+        app(OdooOutbox::class)->run();
+        $status = fn (Order $order) => app(OdooOutbox::class)->forOrder($order)->status;
+        $this->assertSame([OdooOutboxEntry::STATUS_FAILED, OdooOutboxEntry::STATUS_FAILED], [$status($failed), $status($other)]);
+        $this->withToken(McpApiKey::issue(User::factory()->create(['role' => 'admin']), 'Odoo', 'full', null));
+        $retry = fn (array $args = []) => json_decode((string) $this->postJson('/mcp/rpc', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'odoo_retry', 'arguments' => $args]])->assertOk()->json('result.content.0.text'), true)['data'];
+
+        $this->assertSame(1, $retry(['order_id' => $failed->id])['queued']);
+        $this->assertSame([OdooOutboxEntry::STATUS_PENDING, OdooOutboxEntry::STATUS_FAILED], [$status($failed), $status($other)]);
+        $this->assertSame([0, __('odoo_outbox.retry_not_failed')], array_values(array_intersect_key($retry(['order_id' => $failed->id]), ['queued' => 1, 'message' => 1])));
+        $this->assertSame(1, $retry()['queued']);
+        $this->assertSame(OdooOutboxEntry::STATUS_PENDING, $status($other));
     }
 
     public function test_variant_links_are_used_before_the_sku(): void

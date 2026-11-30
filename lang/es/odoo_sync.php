@@ -22,6 +22,7 @@ return [
     'error_on_product' => '«:product»: :message',
     'error_odoo' => 'Odoo no respondió como esperábamos. Se vuelve a intentar en la próxima sincronización.',
     'error_unknown' => 'No se pudo sincronizar este producto.',
+    'error_unexpected' => 'La sincronización se cortó por un error de la web (quedó en el registro). Se vuelve a intentar en la próxima sincronización.',
     'error_currency' => 'Tu Odoo vende en :odoo y la tienda en :site: no importamos precios en otra moneda. Cambiá la moneda de la compañía o de la lista de precios en Odoo.',
     'error_filter_incomplete' => 'Elegiste traer productos por categoría o etiqueta, pero falta elegir cuál.',
     'error_sku_taken' => 'La referencia interna :sku ya es de otro producto de la web vinculado con Odoo.',

@@ -93,7 +93,7 @@ Defined in `app/Mcp/ToolRegistry.php`:
 | Shop catalog (only while the shop catalog is on) | `products_list`, `products_get`, `products_create_draft`, `products_update_draft`, `products_update`, `products_publish`, `products_delete` |
 | Orders and payments (catalog on, while selling or while orders exist) | `orders_list`, `orders_get`, `orders_transition`, `orders_note`, `payments_confirm`, `payments_fail`, `payments_refund` |
 | Payment methods and shipping (catalog on; administrator only) | `payment_methods_list`, `payment_methods_update`, `shipping_zones_list`, `shipping_zones_update` |
-| Connectors (administrator only) | `connectors_list`, `connectors_get`, `connectors_preview`, `connectors_update`, `connectors_rotate_token` |
+| Connectors (administrator only) | `connectors_list`, `connectors_get`, `connectors_preview`, `connectors_update`, `connectors_rotate_token`, `odoo_test`, `odoo_sync`, `odoo_retry` |
 | Taxonomies | `taxonomies_list`, `taxonomies_get`, `taxonomies_create`, `taxonomies_update`, `taxonomies_translate`, `taxonomies_delete` |
 | Media | `media_list`, `media_get`, `media_update_metadata`, `media_authorize_upload`, `media_usages`, `media_delete` |
 | Settings | `settings_list`, `settings_get`, `settings_update`, `settings_update_batch`, `settings_reset` |
@@ -247,14 +247,20 @@ through `App\Services\Connectors\ConnectorOperations`, the operation the panel u
   `missing_modules`), `catalog` (`status`, `last_run_at`, `last_success_at`, `requested`, `progress`, `counts`,
   `errors`, `consecutive_failures`, `failing`), `queue` (`pending`, `failed`), `api_key_saved`, `api_key_expires_on`,
   `api_key_days_left`, `api_key_warning` and `api_key_location`. Read-only: nothing is asked to Odoo. **The API key is
-  saved only in the panel and never appears in any response**; «Probar conexión», «Sincronizar ahora» and «Reintentar»
-  also run only in the panel. `connectors_update` changes the features and their settings; `odoo` has no feed, so
-  `connectors_preview` and `connectors_rotate_token` answer `-32602`.
+  saved only in the panel and never appears in any response.** `connectors_update` changes the features and their
+  settings, and the connection (`url`, `database`, `login`, `transport`, `api_key_expires_on`) through the panel's
+  operation: the URL is reduced to its https origin and the last test is forgotten. `odoo` has no feed, so
+  `connectors_preview` and `connectors_rotate_token` answer `-32602`. The card's actions are tools of their own:
+  `odoo_test` («Probar conexión»: asks Odoo now and answers `ok`, `error` with `reason` and `message`, never Odoo's raw
+  answer, and `odoo_status`), `odoo_sync {full?}` («Sincronizar ahora», or «Sincronizar todo» with `full`; the
+  scheduler runs it within a minute) and `odoo_retry {order_id?}` («Reintentar» of one order, or every failed order and
+  contact form; answers `queued`).
 - `connectors_list`, `connectors_get` and `connectors_preview` are allowed to read-only and draft-only credentials
-  (still administrator only); `connectors_update` and `connectors_rotate_token` need full scope.
+  (still administrator only); `connectors_update`, `connectors_rotate_token` and the `odoo_*` tools need full scope.
 
 REST mirror: `GET /mcp/connectors`, `GET /mcp/connectors/{connector}`, `GET /mcp/connectors/{connector}/preview`,
-`PATCH /mcp/connectors/{connector}`, `POST /mcp/connectors/{connector}/rotate-token`.
+`PATCH /mcp/connectors/{connector}`, `POST /mcp/connectors/{connector}/rotate-token`, `POST /mcp/connectors/odoo/test`,
+`POST /mcp/connectors/odoo/sync`, `POST /mcp/connectors/odoo/retry`.
 
 ### Partial content edits
 

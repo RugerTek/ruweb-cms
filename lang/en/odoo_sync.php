@@ -22,6 +22,7 @@ return [
     'error_on_product' => '“:product”: :message',
     'error_odoo' => 'Odoo did not answer as expected. It will be tried again in the next sync.',
     'error_unknown' => 'This product could not be synced.',
+    'error_unexpected' => 'The sync stopped because of an error on the site (it is in the log). It will be tried again in the next sync.',
     'error_currency' => 'Your Odoo sells in :odoo and the shop in :site: prices in another currency are not imported. Change the currency of the company or of the pricelist in Odoo.',
     'error_filter_incomplete' => 'You chose to bring products by category or tag, but did not choose which one.',
     'error_sku_taken' => 'The internal reference :sku already belongs to another site product linked to Odoo.',

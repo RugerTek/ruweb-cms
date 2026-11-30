@@ -15,12 +15,14 @@ use App\Contracts\Connectors\OdooClient;
  * an archived product, one existing customer, sales teams, UTM medium/source and a public pricelist.
  *
  * It answers like Odoo does: Many2one values as `[id, name]` or false, x2many as lists of ids, `write_date` as UTC
- * `Y-m-d H:i:s`, archived records hidden unless `active_test` is false, `qty_available` computed from `stock.quant`
- * (optionally per warehouse), `lst_price` = template `list_price` + the variant's `price_extra`. Domains support the
- * operators the connector uses (= != > >= < <= in, not in, like, ilike, =ilike, child_of) and the `& | !` prefixes.
+ * `Y-m-d H:i:s` (cut to the second when it is stored with microseconds, see stamp()), archived records hidden unless
+ * `active_test` is false, `qty_available` computed from `stock.quant` (optionally per warehouse: context key
+ * `warehouse` before 17, `warehouse_id` since), `lst_price` = template `list_price` + the variant's `price_extra`.
+ * Domains support the operators the connector uses (= != > >= < <= in, not in, like, ilike, =ilike, child_of) and the
+ * `& | !` prefixes.
  *
- * Tests change it with withVersion(), withModules(), failWith(), touch() and archive(); they read what the site did
- * with records(), calls() and created().
+ * Tests change it with withVersion(), withModules(), failWith(), touch(), archive() and stamp(); they read what the
+ * site did with records(), calls() and created().
  *
  * Bind it with `$this->app->instance(OdooClient::class, $fake = new FakeOdooClient)`.
  */
@@ -96,6 +98,15 @@ class FakeOdooClient implements OdooClient
     public function archive(string $model, int $id): void
     {
         $this->touch($model, $id, ['active' => false]);
+    }
+
+    /**
+     * Sets `write_date` as Odoo stores it, e.g. with microseconds (`2026-11-29 18:00:00.250000`): domains compare that
+     * value, reads send it cut to the second, like Odoo.
+     */
+    public function stamp(string $model, int $id, string $writeDate): void
+    {
+        $this->db[$model][$id]['write_date'] = $writeDate;
     }
 
     /** Deletes a record (as `unlink` in Odoo would): it disappears even with `active_test` false. */
@@ -381,7 +392,7 @@ class FakeOdooClient implements OdooClient
         if ($model === 'product.product') {
             $template = $this->db['product.template'][$record['product_tmpl_id']];
             if (in_array($field, ['qty_available', 'free_qty'], true)) {
-                return in_array('stock', $this->modules, true) ? $this->quantity($record['id'], $context['warehouse'] ?? null, $field === 'free_qty') : 0.0;
+                return in_array('stock', $this->modules, true) ? $this->quantity($record['id'], $this->warehouse($context), $field === 'free_qty') : 0.0;
             }
             if ($field === 'lst_price') {
                 return (float) $template['list_price'] + (float) $record['price_extra'];
@@ -395,7 +406,7 @@ class FakeOdooClient implements OdooClient
         }
         if ($model === 'product.template') {
             if ($field === 'qty_available') {
-                return array_sum(array_map(fn (int $variant) => $this->quantity($variant, $context['warehouse'] ?? null, false), $record['product_variant_ids']));
+                return array_sum(array_map(fn (int $variant) => $this->quantity($variant, $this->warehouse($context), false), $record['product_variant_ids']));
             }
             if ($field === 'product_variant_count') {
                 return count(array_filter($record['product_variant_ids'], fn (int $id) => $this->db['product.product'][$id]['active'] ?? false));
@@ -412,6 +423,14 @@ class FakeOdooClient implements OdooClient
         }
 
         return $value;
+    }
+
+    /** The warehouse of a stock read: Odoo 16 reads the context key `warehouse`, 17 and later `warehouse_id`. */
+    private function warehouse(array $context): mixed
+    {
+        $major = (int) (str_starts_with($this->version, 'saas~') ? substr($this->version, 5) : $this->version);
+
+        return $context[$major >= 17 ? 'warehouse_id' : 'warehouse'] ?? null;
     }
 
     private function quantity(int $productId, mixed $warehouse, bool $free): float
@@ -443,7 +462,9 @@ class FakeOdooClient implements OdooClient
             if (! isset(self::FIELDS[$model][$field])) {
                 throw new OdooException(OdooErrorReason::Rejected, "Invalid field '{$field}' on model '{$model}'");
             }
-            $result[$field] = $this->value($model, $record, $field, $context);
+            $value = $this->value($model, $record, $field, $context);
+            // Odoo keeps microseconds in the database and sends datetimes cut to the second.
+            $result[$field] = self::FIELDS[$model][$field] === 'datetime' && is_string($value) ? substr($value, 0, 19) : $value;
         }
 
         return $result;
