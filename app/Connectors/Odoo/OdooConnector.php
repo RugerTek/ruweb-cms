@@ -19,6 +19,8 @@ use Illuminate\Validation\Rule;
  * Settings (validated by rules(), editable from the panel and MCP): the connection (`url`, `database`, `login`,
  * `transport`, `api_key_expires_on`) and the options of each feature. The API key is a secret: it is stored encrypted
  * in Connector::$secrets under SECRET_API_KEY, bound to the site origin, and never shown, returned by MCP or logged.
+ * The panel detail is App\Http\Controllers\Admin\OdooConnectorController (connection, "Test connection", features);
+ * the client comes from OdooClientFactory::make() (XML-RPC or JSON-2, behind OdooAllowlist).
  */
 class OdooConnector implements Connector
 {

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Public;
 
+use App\Events\Forms\SubmissionReceived;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Public\ContactSubmissionRequest;
 use App\Models\ContactSubmission;
@@ -14,7 +15,7 @@ use Illuminate\Http\RedirectResponse;
 /**
  * Receives the starter contact form. The flow every public form follows:
  * validate (incl. reCAPTCHA) → drop honeypot hits silently → store →
- * notify → redirect back to the page with a success flag. See docs/content/forms.md.
+ * notify → SubmissionReceived (Odoo CRM outbox) → redirect back to the page with a success flag. See docs/content/forms.md.
  */
 class ContactFormController extends Controller
 {
@@ -36,6 +37,8 @@ class ContactFormController extends Controller
         ]);
 
         $notifier->notify($submission, $page);
+        // Listeners only record work for later (the Odoo CRM outbox): nothing external runs in this request.
+        SubmissionReceived::dispatch('contact', $submission, $page);
         // Meta Pixel Lead (browser event on the page it returns to, server event queued with the visitor's email,
         // phone and name hashed, for matching; docs/operations/meta-pixel.md#privacy-and-consent); never fails the request.
         app(MetaPixel::class)->track('Lead', redirect: true, userData: MetaPixelUserData::fromContact(

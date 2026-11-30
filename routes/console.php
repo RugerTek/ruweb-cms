@@ -38,6 +38,12 @@ if (class_exists(ShopExpirePaymentsCommand::class)) {
 // goes to needs_reconnect and the administrators get one email. Manual (v1) sites: nothing is called.
 Schedule::command('meta:health-check')->daily()->withoutOverlapping();
 
+// Odoo (docs/operations/odoo.md): every minute each command decides by itself whether there is work. The catalog runs
+// every `sync_every_minutes` or on «Sincronizar ahora»; the outbox sends orders and leads due now. Both do nothing while
+// the connector or the function is off, and each run stops within cms.odoo.run_seconds.
+Schedule::command('odoo:sync-catalog')->everyMinute()->withoutOverlapping();
+Schedule::command('odoo:send-outbox')->everyMinute()->withoutOverlapping();
+
 // Guest carts expire after cms.shop.checkout.cart_days without activity; their lines go with them (cascade).
 Artisan::command('shop:prune-carts', function () {
     $this->line('Expired carts deleted: '.Cart::query()->expired()->delete());

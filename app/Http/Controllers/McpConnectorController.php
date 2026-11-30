@@ -10,12 +10,14 @@ use App\Connectors\FeedWarning;
 use App\Connectors\Meta\Connect\MetaConnectionStore;
 use App\Connectors\Meta\MetaCatalogConnector;
 use App\Connectors\MetaPixel\MetaPixelConnector;
+use App\Connectors\Odoo\OdooConnector;
 use App\Contracts\Connectors\FeedConnector;
 use App\Exceptions\RevisionConflict;
 use App\Models\Connector;
 use App\Models\User;
 use App\Services\AmibaChat\AmibaChat;
 use App\Services\Connectors\ConnectorOperations;
+use App\Services\Connectors\Odoo\OdooStatus;
 use App\Services\Marketing\MetaPixel;
 use App\Support\ShopModule;
 use Illuminate\Http\JsonResponse;
@@ -34,6 +36,8 @@ use Illuminate\Validation\Validator as ValidatorInstance;
  * and reported as `conversions_api.token_configured`. The Meta catalog reports its «Conectar con Facebook» state as
  * `meta_connection` (mode, business, catalog, «termina en»), never the Graph token. The Amiba chatbot's widget handle is
  * public (it is in the HTML of every page), so it is returned in `amiba_chat`; a pasted snippet is accepted as `handle`.
+ * Odoo reports `odoo_status` (OdooStatus::summary(): connection, features, catalog run, outbox, API key expiry), never
+ * its API key.
  */
 class McpConnectorController extends Controller
 {
@@ -216,6 +220,9 @@ class McpConnectorController extends Controller
         if ($definition instanceof AmibaChatConnector) {
             $data['amiba_chat'] = $this->amibaChat($key);
         }
+        if ($definition instanceof OdooConnector) {
+            $data['odoo_status'] = $this->odooStatus();
+        }
         if ($summary) {
             return $data;
         }
@@ -231,6 +238,18 @@ class McpConnectorController extends Controller
             'feed_url_location' => $definition instanceof FeedConnector ? 'Secret: shown only in the admin panel ('.$this->panelUrl($key).'), never through MCP.' : null,
             'activated_at' => $record?->created_at?->toISOString(),
             'updated_at' => $record?->updated_at?->toISOString(),
+        ];
+    }
+
+    /**
+     * Odoo (docs/operations/odoo.md#mcp): connection found by the last «Probar conexión», features, the last catalog run,
+     * the outbox and the days left on the API key (OdooStatus::summary(), read-only, nothing is asked to Odoo). Never the
+     * API key: it is saved, tested and synced only from the panel.
+     */
+    private function odooStatus(): array
+    {
+        return app(OdooStatus::class)->summary() + [
+            'api_key_location' => 'Secret: set only in the admin panel ('.$this->panelUrl(OdooConnector::KEY).'), never through MCP. «Probar conexión», «Sincronizar ahora» and «Reintentar» also run only there.',
         ];
     }
 

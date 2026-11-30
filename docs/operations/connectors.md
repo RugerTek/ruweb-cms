@@ -14,8 +14,8 @@ fallback.
 ## What the administrator sees
 
 Rule: **Connectors is the showcase and the status of everything external (sales channels and payment methods); the
-settings of each one live in a single place** (Meta, the Meta Pixel and the Amiba chatbot on their detail, Bancard in
-Admin > Payments and shipping), never duplicated on the card.
+settings of each one live in a single place** (Meta, the Meta Pixel, the Amiba chatbot and Odoo on their detail,
+Bancard in Admin > Payments and shipping), never duplicated on the card.
 
 - **Connectors is always in the sidebar for administrators**, whatever modules are on: it is how a client finds
   out what the site can connect to. Editors do not see it and its routes answer 403 (`role:admin` group of
@@ -24,7 +24,7 @@ Admin > Payments and shipping), never duplicated on the card.
 - `/admin/connectors` is a grid of cards, one per registered connector, grouped under a heading per
   `Connector::category()` (`App\Connectors\ConnectorCategory`, in the order of its cases: "Sales channels" for
   Meta, "Payment methods" for Bancard, "Advertising and measurement" for the Meta Pixel, "Customer service" for the
-  Amiba chatbot; empty groups are not shown), each with its status
+  Amiba chatbot, "Business management" for Odoo; empty groups are not shown), each with its status
   (`App\Connectors\ConnectorStatus`):
 
   | Status | When | The card offers |
@@ -47,7 +47,7 @@ All texts live in `lang/es/connectors.php` / `lang/en/connectors.php` (parity ru
 
 | Piece | Where | Owns |
 |---|---|---|
-| Registry entries | `config/cms.php`: `connectors` (key => class) and `catalog_sources` (key => class) | Which connectors and sources exist. Today `meta`, `bancard` and `meta_pixel`, and the `products` source. |
+| Registry entries | `config/cms.php`: `connectors` (key => class) and `catalog_sources` (key => class) | Which connectors and sources exist. Today `meta`, `bancard`, `meta_pixel`, `amiba_chat` and `odoo`, and the `products` source. |
 | `Connector` | `app/Contracts/Connectors/Connector.php` | `key()`, `label()` and `description()` (translation keys), `icon()` (Blade view), `category()` (`ConnectorCategory`: grid group), `requirements()`, `defaults()`, `rules()` |
 | `FeedConnector` | `app/Contracts/Connectors/FeedConnector.php` | Extends `Connector` for platforms that download a file: `source()`, `check()`, `write()`, `contentType()`, `extension()`, `fetchAgents()` |
 | `CatalogSource` | `app/Contracts/Catalog/CatalogSource.php` | Where a feed reads items from: `key()`, `available()`, `items()` (a cursor-backed `LazyCollection`, never the whole catalog in memory), `count()` (items) and `groupCount()` (products: the variants of one product count once) |
@@ -551,3 +551,13 @@ Nothing below exists in the code yet; each item names what it would reuse.
   widget and adds the site to its allowed origins by itself. Needs an Amiba API with OAuth (or a broker like RugerTek
   Connect) that does not exist yet. Level 1 (pasting the code) is done: [Amiba chatbot card](#amiba-chatbot-card).
 - Onsite checkout fields (paying inside Facebook or Instagram) are not planned: the purchase ends on the Ruweb site.
+
+## Odoo card
+
+The Odoo connector (`odoo`, `App\Connectors\Odoo\OdooConnector`, group "Business management") brings products,
+prices and stock from the client's Odoo and sends the site's orders and contact form enquiries to it, each feature with
+its own switch. The card is `needs_action` until the address, database, user and API key are saved; once active it
+also shows the Odoo version it is connected to, the API key expiring (14 days before the date the administrator noted)
+or expired, «Odoo does not answer» after `cms.odoo.failing_runs_before_alert` failed catalog runs in a row, and failed
+sends. Everything else (requirements, API key, features, outbox, commands, MCP `odoo_status`, security):
+[odoo.md](odoo.md).

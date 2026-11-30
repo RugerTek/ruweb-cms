@@ -23,6 +23,9 @@ Route::prefix('connectors/meta')->name('connectors.meta.')->group(function () {
     Route::post('sync', [MetaSyncController::class, 'sync'])->middleware('throttle:6,1')->name('sync');
 });
 
+// Odoo: connection, "Test connection", features, "Sync now" and "Retry failed" (fixed paths).
+require __DIR__.'/connectors-admin-odoo.php';
+
 Route::prefix('connectors/{connector}')->where(['connector' => '[a-z0-9_]+'])->name('connectors.')->group(function () {
     Route::get('/', [ConnectorController::class, 'show'])->name('show');
     Route::post('activate', [ConnectorController::class, 'activate'])->name('activate');

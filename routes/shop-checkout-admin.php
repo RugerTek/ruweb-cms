@@ -25,6 +25,9 @@ Route::prefix('orders/{order}')->whereNumber('order')->name('orders.')->group(fu
     Route::post('resend', [OrderController::class, 'resend'])->name('resend');
 });
 
+// «Reintentar» the sending of an order to Odoo (administrators only).
+require __DIR__.'/odoo-outbox-admin.php';
+
 Route::middleware('role:admin')->group(function () {
     Route::prefix('payments/{payment}')->whereNumber('payment')->name('payments.')->group(function () {
         Route::post('confirm', [PaymentController::class, 'confirm'])->name('confirm');

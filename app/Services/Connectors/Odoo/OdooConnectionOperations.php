@@ -1,0 +1,303 @@
+<?php
+
+namespace App\Services\Connectors\Odoo;
+
+use App\Connectors\ConnectorRegistry;
+use App\Connectors\Odoo\OdooCapabilities;
+use App\Connectors\Odoo\OdooCapabilityProbe;
+use App\Connectors\Odoo\OdooClientFactory;
+use App\Connectors\Odoo\OdooConnector;
+use App\Connectors\Odoo\OdooCredentials;
+use App\Connectors\Odoo\OdooErrorReason;
+use App\Connectors\Odoo\OdooException;
+use App\Connectors\Odoo\OdooTransport;
+use App\Connectors\Odoo\Transport\OdooHttpTransport;
+use App\Models\Connector;
+use App\Models\OdooSyncCursor;
+use App\Models\User;
+use App\Services\Connectors\ConnectorOperations;
+use App\Services\Odoo\Catalog\OdooCatalogSync;
+use App\Services\Odoo\Outbox\OdooOutbox;
+use App\Support\SiteUrl;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
+use SensitiveParameter;
+
+/**
+ * Panel operations of the Odoo connector that the generic ConnectorOperations does not cover (plans: diseno-odoo.md
+ * §7 and §9): the connection (URL, database, login, transport and the API key, a secret encrypted in
+ * Connector::$secrets and bound to SiteUrl::origin(); never returned, shown, sent to MCP or logged), "Test connection"
+ * (stores the OdooCapabilities found in the `connection` row of `odoo_sync_cursors`, without secrets), "Sync now" /
+ * "Sync everything" requests for the catalog runs and "Retry failed" for the outbox. Administrators only
+ * (`manage-connectors`). Ordinary settings (features and their options) go through ConnectorOperations::updateSettings().
+ */
+final class OdooConnectionOperations
+{
+    /** Settings of the connection form; changing one forgets the last test (it was about another Odoo). */
+    public const CONNECTION_SETTINGS = ['url', 'database', 'login', 'transport', 'api_key_expires_on'];
+
+    /** Odoo API keys are 40 hex characters; this only rejects what clearly is not one (spaces, a URL, a script). */
+    public const API_KEY_PATTERN = '/^[\x21-\x7E]{16,255}$/';
+
+    /** Days before `api_key_expires_on` the panel starts warning. */
+    public const EXPIRY_WARNING_DAYS = 14;
+
+    public function __construct(
+        private readonly ConnectorRegistry $registry,
+        private readonly ConnectorOperations $operations,
+        private readonly OdooClientFactory $factory,
+        private readonly OdooCapabilityProbe $probe,
+    ) {}
+
+    /**
+     * Save the connection settings and, when typed, a new API key (an empty key keeps the saved one). The URL is
+     * reduced to its origin (`https://acme.odoo.com/odoo/sales` → `https://acme.odoo.com`).
+     *
+     * @param  array<string, mixed>  $input  url, database, login, transport, api_key_expires_on
+     *
+     * @throws AuthorizationException when the actor is not an administrator
+     * @throws ValidationException on an invalid setting, a URL that is not https or a malformed API key
+     */
+    public function saveConnection(User $actor, array $input, #[SensitiveParameter] string $apiKey = '', ?string $expectedRevision = null): Connector
+    {
+        $this->authorize($actor);
+        $settings = [];
+        foreach (self::CONNECTION_SETTINGS as $name) {
+            $settings[$name] = trim((string) ($input[$name] ?? ''));
+        }
+        $settings['url'] = $this->normalizeUrl($settings['url']);
+        $settings['transport'] = $settings['transport'] === '' ? OdooTransport::Auto->value : $settings['transport'];
+        $apiKey = trim($apiKey);
+        if ($apiKey !== '' && preg_match(self::API_KEY_PATTERN, $apiKey) !== 1) {
+            throw ValidationException::withMessages(['api_key' => __('odoo.error_api_key_format')]);
+        }
+
+        return DB::transaction(function () use ($actor, $settings, $apiKey, $expectedRevision) {
+            $before = $this->registry->settings(OdooConnector::KEY);
+            $connector = $this->operations->updateSettings($actor, OdooConnector::KEY, $settings, $expectedRevision);
+            $changed = array_intersect_key($before, array_flip(['url', 'database', 'login', 'transport'])) !== array_intersect_key($connector->settings_json ?? [], array_flip(['url', 'database', 'login', 'transport']));
+            if ($apiKey !== '') {
+                $connector->secrets = [OdooConnector::SECRET_API_KEY => $apiKey];
+                $connector->bound_origin = SiteUrl::origin();
+                $connector->save();
+                $changed = true;
+            }
+            if ($changed) {
+                $this->forgetTest();
+            }
+
+            return $connector;
+        });
+    }
+
+    /**
+     * Remove the API key: nothing reaches Odoo any more and the card says "Not configured yet".
+     *
+     * @throws AuthorizationException when the actor is not an administrator
+     */
+    public function forgetApiKey(User $actor): void
+    {
+        $this->authorize($actor);
+        DB::transaction(function () {
+            $connector = Connector::query()->where('key', OdooConnector::KEY)->lockForUpdate()->first();
+            if ($connector === null) {
+                return;
+            }
+            $connector->secrets = null;
+            $connector->bound_origin = null;
+            $connector->save();
+            $this->forgetTest();
+        });
+    }
+
+    /** Whether an API key is saved and usable on this site; `unusable` when saved under another origin or APP_KEY. */
+    public function apiKeyState(): string
+    {
+        $record = $this->registry->record(OdooConnector::KEY);
+
+        return match (true) {
+            $record?->secret(OdooConnector::SECRET_API_KEY) !== null => 'saved',
+            (bool) $record?->secretsUnusable() => 'unusable',
+            default => 'missing',
+        };
+    }
+
+    /**
+     * "Test connection" with the saved connection: version, transport (Auto falls back to XML-RPC when JSON-2 does
+     * not answer), user, installed apps, denied features, warnings and the options of the feature settings. The
+     * result (success or failure) is stored in the `connection` row and returned; it never throws for Odoo failures.
+     *
+     * @throws AuthorizationException when the actor is not an administrator
+     */
+    public function test(User $actor): OdooSyncCursor
+    {
+        $this->authorize($actor);
+        $row = $this->connectionRow();
+        $row->last_started_at = now();
+        $credentials = $this->factory->storedCredentials();
+
+        try {
+            if ($credentials === null) {
+                throw new OdooException(OdooErrorReason::NotConfigured);
+            }
+            $state = $this->probe($credentials);
+        } catch (OdooException $exception) {
+            $row->last_finished_at = now();
+            $row->last_status = OdooSyncCursor::STATUS_FAILED;
+            $row->consecutive_failures = (int) $row->consecutive_failures + 1;
+            $row->last_errors = [['reason' => $exception->reason->value, 'detail' => $this->clean($exception->detail, $credentials)]];
+            $row->save();
+
+            return $row;
+        }
+
+        $row->state_json = $state;
+        $row->last_finished_at = now();
+        $row->last_success_at = now();
+        $row->last_status = OdooSyncCursor::STATUS_OK;
+        $row->consecutive_failures = 0;
+        $row->last_errors = null;
+        $row->save();
+
+        return $row;
+    }
+
+    /** What the last successful test found; null while never tested (or the connection changed since). */
+    public function capabilities(): ?OdooCapabilities
+    {
+        $row = OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->first();
+
+        return OdooCapabilities::fromArray($row?->state_json);
+    }
+
+    /** The `connection` row (unsaved while never tested). */
+    public function connectionRow(): OdooSyncCursor
+    {
+        return OdooSyncCursor::query()->firstOrNew(['stream' => OdooSyncCursor::STREAM_CONNECTION]);
+    }
+
+    /**
+     * "Sync now" (OdooCatalogSync::requestNow(): the next scheduler minute runs the catalog) or, with $full, "Sync
+     * everything" (OdooCatalogSync::requestFull(): every product read again, then the reconciliation that finds products
+     * deleted or archived in Odoo). The same path as `odoo:sync-catalog --full`.
+     *
+     * @throws AuthorizationException when the actor is not an administrator
+     */
+    public function requestSync(User $actor, bool $full = false): void
+    {
+        $this->authorize($actor);
+        // Resolved here, not in the constructor: building the sync builds the OdooClient (no call to Odoo is made).
+        $sync = app(OdooCatalogSync::class);
+        DB::transaction(fn () => $full ? $sync->requestFull() : $sync->requestNow());
+    }
+
+    /**
+     * "Retry failed": every failed outbox row (orders and leads) goes back to the queue with its attempts reset
+     * (OdooOutbox::retryFailed(), the same as `odoo:send-outbox --retry-failed`).
+     *
+     * @return int rows queued again
+     *
+     * @throws AuthorizationException when the actor is not an administrator
+     */
+    public function retryFailed(User $actor): int
+    {
+        $this->authorize($actor);
+
+        return app(OdooOutbox::class)->retryFailed();
+    }
+
+    /** Days until the API key expires as the administrator noted it; null without a date. Negative when expired. */
+    public function daysUntilExpiry(): ?int
+    {
+        $date = (string) ($this->registry->settings(OdooConnector::KEY)['api_key_expires_on'] ?? '');
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1) {
+            return null;
+        }
+
+        return (int) now()->startOfDay()->diffInDays(Carbon::createFromFormat('Y-m-d', $date)->startOfDay(), false);
+    }
+
+    /**
+     * @return array<string, mixed> OdooCapabilities::toArray() plus `denied`, `warnings`, `choices`, `fallback`
+     *
+     * @throws OdooException
+     */
+    private function probe(OdooCredentials $credentials): array
+    {
+        $setting = OdooTransport::tryFrom((string) ($this->registry->settings(OdooConnector::KEY)['transport'] ?? '')) ?? OdooTransport::Auto;
+        [$client, $server, $transport] = $this->factory->detect($credentials, $setting);
+        $fallback = false;
+        try {
+            $capabilities = $this->probe->probe($client, $transport, $server);
+        } catch (OdooException $exception) {
+            // JSON-2 can be turned off on a 19.0+ server: Auto then keeps using XML-RPC while it exists.
+            if ($setting !== OdooTransport::Auto || $transport !== OdooTransport::Json2 || $exception->reason !== OdooErrorReason::NotOdoo) {
+                throw $exception;
+            }
+            $client = $this->factory->client(OdooTransport::XmlRpc, $credentials);
+            $capabilities = $this->probe->probe($client, OdooTransport::XmlRpc, $server);
+            $fallback = true;
+        }
+
+        return $capabilities->toArray() + [
+            'denied' => $this->probe->deniedFeatures($client, $capabilities),
+            'warnings' => $this->probe->warnings($client, $capabilities),
+            'choices' => $this->probe->choices($client, $capabilities),
+            'fallback' => $fallback,
+        ];
+    }
+
+    /** Forget the last test: it described another Odoo, user or key. */
+    private function forgetTest(): void
+    {
+        OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->update([
+            'state_json' => null,
+            'last_status' => null,
+            'last_errors' => null,
+            'consecutive_failures' => 0,
+            'updated_at' => now(),
+        ]);
+    }
+
+    /**
+     * The origin of a pasted Odoo address, or '' when empty.
+     *
+     * @throws ValidationException (`url`) when it is not an http(s) address, or http outside development
+     */
+    private function normalizeUrl(string $url): string
+    {
+        if ($url === '') {
+            return '';
+        }
+        if (! str_contains($url, '://')) {
+            $url = 'https://'.$url;
+        }
+        $parts = parse_url($url);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if ($parts === false || $host === '' || isset($parts['user']) || isset($parts['pass']) || ! in_array($scheme, ['http', 'https'], true)) {
+            throw ValidationException::withMessages(['url' => __('odoo.error_url_invalid')]);
+        }
+        if ($scheme === 'http' && ! OdooHttpTransport::insecureAllowed()) {
+            throw ValidationException::withMessages(['url' => __('odoo.error_url_https')]);
+        }
+
+        return $scheme.'://'.$host.(isset($parts['port']) ? ':'.$parts['port'] : '');
+    }
+
+    /** Odoo's detail without the API key (the client already removes it; a second pass costs nothing). */
+    private function clean(string $detail, ?OdooCredentials $credentials): string
+    {
+        $key = $credentials?->apiKey() ?? '';
+
+        return $key === '' ? $detail : str_replace($key, '[hidden]', $detail);
+    }
+
+    private function authorize(User $actor): void
+    {
+        Gate::forUser($actor)->authorize(ConnectorOperations::ABILITY);
+    }
+}

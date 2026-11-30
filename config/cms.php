@@ -160,8 +160,11 @@ return [
         'outbox_batch_size' => 10,
         'max_attempts' => 8,
         'retry_minutes' => [1, 5, 15, 60, 240],
-        // Failed catalog runs in a row before the card says Odoo does not answer and administrators get one email.
+        // Failed catalog runs in a row (Odoo unreachable) before the connector card and the detail say Odoo does not
+        // answer. Shown in the panel only: no warning depends on email (docs/operations/email.md).
         'failing_runs_before_alert' => 5,
+        // ISO code of the country given to customers the site creates in Odoo (res.partner.country_id).
+        'country' => 'PY',
     ],
 
     // Where feed connectors read items from: key => class implementing App\Contracts\Catalog\CatalogSource.

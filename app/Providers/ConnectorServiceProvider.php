@@ -5,7 +5,9 @@ namespace App\Providers;
 use App\Connectors\ConnectorRegistry;
 use App\Connectors\Meta\Connect\HttpRuwebConnectClient;
 use App\Connectors\Meta\Graph\HttpMetaGraphClient;
+use App\Connectors\Odoo\OdooClientFactory;
 use App\Contracts\Connectors\MetaGraphClient;
+use App\Contracts\Connectors\OdooClient;
 use App\Contracts\Connectors\RuwebConnectClient;
 use App\Listeners\Connectors\MetaCatalogChanges;
 use App\Models\Connector;
@@ -39,6 +41,10 @@ class ConnectorServiceProvider extends ServiceProvider
         // Meta v2 (plan-meta-v2): Graph API and RugerTek Connect clients; tests swap them for Tests\Support fakes.
         $this->app->bind(MetaGraphClient::class, HttpMetaGraphClient::class);
         $this->app->bind(RuwebConnectClient::class, HttpRuwebConnectClient::class);
+        // Odoo (diseno-odoo.md §6): resolved lazily, only by the scheduler commands and the panel; make() reads the saved
+        // connection and never calls Odoo. Without credentials it is a client that answers NotConfigured. Tests bind
+        // Tests\Support\FakeOdooClient instead.
+        $this->app->bind(OdooClient::class, fn ($app) => $app->make(OdooClientFactory::class)->make());
     }
 
     public function boot(): void

@@ -11,6 +11,7 @@ use App\Connectors\FeedResult;
 use App\Connectors\Meta\Connect\MetaConnectionStore;
 use App\Connectors\Meta\MetaCatalogConnector;
 use App\Connectors\MetaPixel\MetaPixelConnector;
+use App\Connectors\Odoo\OdooConnector;
 use App\Contracts\Connectors\Connector as ConnectorContract;
 use App\Contracts\Connectors\FeedConnector;
 use App\Exceptions\RevisionConflict;
@@ -92,6 +93,9 @@ class ConnectorController extends Controller
         }
         if ($definition instanceof AmibaChatConnector) {
             return $this->showAmibaChat($connector, $definition);
+        }
+        if ($definition instanceof OdooConnector) {
+            return app(OdooConnectorController::class)->show($this->card($connector, $definition));
         }
         $card = $this->card($connector, $definition, withPreview: true);
         $record = $card['record'];

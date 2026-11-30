@@ -6,13 +6,17 @@ use App\Connectors\Meta\Connect\MetaConnection;
 use App\Connectors\Meta\Connect\MetaConnectionStore;
 use App\Connectors\Meta\MetaCatalogConnector;
 use App\Connectors\MetaPixel\MetaPixelConnector;
+use App\Connectors\Odoo\OdooConnector;
 use App\Connectors\Sources\ShopProductSource;
 use App\Http\Controllers\McpServerController;
 use App\Http\Middleware\EnforceMcpScopes;
 use App\Models\Connector;
 use App\Models\McpApiKey;
+use App\Models\OdooOutboxEntry;
+use App\Models\OdooSyncCursor;
 use App\Models\User;
 use App\Services\Connectors\ConnectorOperations;
+use App\Services\Connectors\Odoo\OdooConnectionOperations;
 use App\Services\Marketing\MetaPixel;
 use App\Services\Marketing\MetaPixelOperations;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -322,5 +326,53 @@ class McpConnectorsTest extends TestCase
 
         app(MetaConnectionStore::class)->markNeedsReconnect('190/464');
         $this->assertSame([false, true, null], [$get()['connected'], $get()['needs_reconnect'], $get()['token_ends_in']]);
+    }
+
+    public function test_odoo_reports_its_status_without_the_api_key(): void
+    {
+        config(['cms.connectors' => ['odoo' => OdooConnector::class]]);
+        $this->useShop('off');
+        $get = fn () => $this->rpcData($this->rpc('connectors_get', ['connector' => 'odoo']))['data'];
+
+        $before = $get()['odoo_status'];
+        $this->assertSame([false, false, null, false, ['pending' => 0, 'failed' => 0], null], [$before['enabled'], $before['connected'], $before['catalog']['status'], $before['api_key_saved'], $before['queue'], $before['api_key_days_left']]);
+        $this->assertNull($before['features']['catalog']['available']);
+
+        $key = '0f9c2b7e4d1a8c3e5b6f7a9d0e1c2b3a4f5e6d7c';
+        app(OdooConnectionOperations::class)->saveConnection($this->admin, [
+            'url' => 'https://tiendaguarani.odoo.com', 'database' => 'tiendaguarani-main-1234567', 'login' => 'web@tiendaguarani.com.py',
+            'transport' => 'auto', 'api_key_expires_on' => now()->addDays(10)->format('Y-m-d'),
+        ], $key);
+        $ciphertext = (string) Connector::where('key', 'odoo')->firstOrFail()->getRawOriginal('secrets');
+        OdooSyncCursor::query()->create(['stream' => OdooSyncCursor::STREAM_CONNECTION, 'last_status' => 'ok', 'last_finished_at' => now(), 'state_json' => [
+            'version' => '19.0', 'major' => 19, 'minor' => 0, 'saas' => false, 'transport' => 'json2', 'uid' => 7, 'user_name' => 'Web', 'login' => 'web@tiendaguarani.com.py',
+            'modules' => ['product', 'stock', 'sale', 'crm'],
+        ]]);
+        OdooSyncCursor::query()->create(['stream' => OdooSyncCursor::STREAM_TEMPLATES, 'last_status' => 'failed', 'last_finished_at' => now(), 'consecutive_failures' => 5,
+            'last_counts' => ['created' => 3, 'updated' => 1], 'last_errors' => [['code' => 'odoo', 'params' => ['reason' => 'timeout', 'detail' => ''], 'odoo_id' => null, 'name' => null]]]);
+        OdooOutboxEntry::query()->create(['kind' => 'order', 'local_id' => 1, 'reference' => 'ORD-2026-000001', 'status' => 'failed', 'attempts' => 8]);
+        OdooOutboxEntry::query()->create(['kind' => 'lead', 'local_id' => 1, 'reference' => 'lead-1', 'status' => 'pending']);
+
+        $odoo = $get()['odoo_status'];
+        $this->assertSame([true, '19.0', 'json2', true, 10, 'expiring'], [$odoo['connected'], $odoo['version'], $odoo['transport'], $odoo['api_key_saved'], $odoo['api_key_days_left'], $odoo['api_key_warning']]);
+        $this->assertSame(['enabled' => false, 'available' => true, 'missing_modules' => []], $odoo['features']['orders']);
+        $this->assertSame(['failed', 5, true, ['created' => 3, 'updated' => 1]], [$odoo['catalog']['status'], $odoo['catalog']['consecutive_failures'], $odoo['catalog']['failing'], $odoo['catalog']['counts']]);
+        $this->assertCount(1, $odoo['catalog']['errors']);
+        $this->assertSame(['pending' => 1, 'failed' => 1], $odoo['queue']);
+        $this->assertStringContainsString('admin panel', $odoo['api_key_location']);
+        $this->assertSame('odoo_credentials', $get()['requirements'][0]['key']);
+        $this->assertNotContains('api_key', $get()['setting_keys']);
+
+        $bodies = [
+            $this->rpc('connectors_get', ['connector' => 'odoo'])->getContent(),
+            $this->rpc('connectors_list')->getContent(),
+            $this->getJson('/mcp/connectors/odoo')->assertOk()->getContent(),
+            $this->getJson('/mcp/connectors')->assertOk()->getContent(),
+        ];
+        $this->assertSame(1, $this->rpcData($this->rpc('connectors_list'))['data'][0]['odoo_status']['queue']['failed']);
+        foreach ($bodies as $body) {
+            $this->assertStringNotContainsString($key, (string) $body);
+            $this->assertStringNotContainsString($ciphertext, (string) $body);
+        }
     }
 }

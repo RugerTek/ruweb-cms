@@ -135,6 +135,10 @@
                 <p data-amiba-chat-status="{{ $amibaHidden ? 'not_on_checkout' : 'every_page' }}">{{ $amibaHidden ? __('amiba_chat.card_live_not_checkout') : __('amiba_chat.card_live') }}</p>
             @endif
 
+            @if($key === \App\Connectors\Odoo\OdooConnector::KEY && ! $detail)
+                @include('admin.connectors._odoo-card')
+            @endif
+
             @if($metaConnection?->needsReconnect())
                 <p class="text-red-300" data-meta-card="needs_reconnect">{{ __('connectors.meta_card_reconnect') }}</p>
             @elseif($metaConnection?->isConnected())

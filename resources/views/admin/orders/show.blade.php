@@ -306,6 +306,9 @@
             </section>
         @endif
 
+        {{-- Odoo: sent / waiting / failed with "Retry" (only once the order is in the Odoo outbox) --}}
+        @include('admin.orders._odoo-status')
+
         {{-- Customer --}}
         <section class="{{ $card }}">
             <h2 class="{{ $heading }}">{{ __('checkout.order_customer') }}</h2>

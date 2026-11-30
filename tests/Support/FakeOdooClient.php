@@ -67,6 +67,7 @@ class FakeOdooClient implements OdooClient
     public function withModules(array $modules): self
     {
         $this->modules = $modules;
+        $this->installModules();
 
         return $this;
     }
@@ -539,16 +540,22 @@ class FakeOdooClient implements OdooClient
         'crm.lead' => ['source_id' => 'utm.source', 'medium_id' => 'utm.medium', 'team_id' => 'crm.team', 'partner_id' => 'res.partner'],
     ];
 
+    /** `ir.module.module` lists exactly the installed $modules, as Odoo would (the probe reads them from there). */
+    private function installModules(): void
+    {
+        $this->db['ir.module.module'] = [];
+        foreach (array_values($this->modules) as $index => $name) {
+            $this->db['ir.module.module'][$index + 1] = ['id' => $index + 1, 'name' => $name, 'state' => 'installed'];
+        }
+    }
+
     /** The demo store «Tienda Guaraní» (Asunción). */
     private function seed(): void
     {
         $this->db['res.currency'] = [1 => ['id' => 1, 'name' => 'PYG', 'symbol' => '₲', 'decimal_places' => 0], 2 => ['id' => 2, 'name' => 'USD', 'symbol' => '$', 'decimal_places' => 2]];
         $this->db['res.company'] = [1 => ['id' => 1, 'name' => 'Tienda Guaraní S.A.', 'currency_id' => 1]];
         $this->db['res.country'] = [185 => ['id' => 185, 'name' => 'Paraguay', 'code' => 'PY']];
-        $this->db['ir.module.module'] = [];
-        foreach (['base', 'product', 'stock', 'sale', 'sale_management', 'website', 'website_sale', 'crm', 'utm', 'account'] as $index => $name) {
-            $this->db['ir.module.module'][$index + 1] = ['id' => $index + 1, 'name' => $name, 'state' => 'installed'];
-        }
+        $this->installModules();
 
         $this->db['product.category'] = [
             1 => ['id' => 1, 'name' => 'All', 'complete_name' => 'All', 'parent_id' => false],

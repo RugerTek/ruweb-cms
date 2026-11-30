@@ -6,6 +6,15 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
 - Regla práctica: **MINOR** para features/cambios funcionales, **PATCH** para fixes/docs/ajustes menores.
 - Nota: el commit raíz `4c90c74` sólo creó `.gitignore`/`README` (scaffolding), por eso no se considera un “release” funcional.
 
+## 1.6.0 - 2026-11-30
+
+- Conector **Odoo** (Conectores › Gestión del negocio), con tres funciones que se prenden por separado: catálogo Odoo → web (productos, variantes, precios, stock por almacén e imágenes; filtro por publicados/categoría/etiqueta; «mantener lo cargado a mano» u «Odoo manda»; los productos nuevos entran como borrador), pedidos web → Odoo (`sale.order` con su cliente, en presupuesto o confirmado; al pagarse o, con transferencia/efectivo, al crearse) y formularios de contacto → CRM (`crm.lead` con fuente y medio).
+- Conexión desde el panel: dirección, base, usuario y API key cifrada y atada al dominio (nunca se vuelve a mostrar), «Probar conexión» con versión, transporte (JSON-2 en Odoo 19+, XML-RPC antes), apps instaladas y permisos, y un mensaje claro por cada falla (plan sin API, base inexistente, clave vencida, versión < 16…). Lista blanca de modelo+método: la web nunca borra ni edita el catálogo de Odoo.
+- Todo lo que va a Odoo pasa por una cola propia (`odoo_outbox`): si Odoo no responde, el pedido y la consulta se guardan igual y se reintentan (1, 5, 15, 60 y 240 min, hasta 8 intentos). El pedido muestra «Enviado (S00042)», pendiente o el error con «Reintentar»; el detalle del conector, los contadores y «Reintentar los que fallaron».
+- Avisos en la tarjeta y en el detalle, sin depender del correo: API key por vencer (14 días antes) o vencida, «Odoo no responde» tras `cms.odoo.failing_runs_before_alert` sincronizaciones fallidas seguidas, envíos con error; «Importando: N de M» durante la primera importación.
+- Comandos `odoo:sync-catalog` y `odoo:send-outbox`, programados cada minuto; tablas `odoo_links`, `odoo_sync_cursors` y `odoo_outbox`.
+- MCP: `connectors_list`/`connectors_get` devuelven `odoo_status` (conexión, funciones, última corrida del catálogo, cola, días para vencer la key) sin la API key.
+- Documentación: `docs/operations/odoo.md` (requisitos, API key, funciones, cola, comandos, MCP, seguridad y lo que falta verificar contra un Odoo real).
 ## 1.5.1 - 2026-11-30
 
 - Fechas en la zona del sitio: la base sigue guardando UTC y el panel, el sitio público, el correo de contacto y los listados muestran la hora local (`App\Support\SiteTime`). Nuevo ajuste Ajustes › General «Zona horaria» (`site_timezone`, lista de zonas válidas, editable por MCP); su valor inicial sale de `APP_DISPLAY_TIMEZONE` (por defecto `America/Asuncion`) y una migración lo agrega a las instalaciones existentes sin tocar datos.

@@ -242,6 +242,14 @@ through `App\Services\Connectors\ConnectorOperations`, the operation the panel u
   allowed origins in Amiba), `allowed_origin_hint` and `test_location`. `connectors_update` accepts the handle alone or
   the snippet pasted from Amiba (only the handle is kept; anything else is `-32602`). The test against Amiba's API runs
   only in the panel.
+- `odoo` ([odoo.md](odoo.md#mcp)) has an `odoo_status` block in `connectors_list` and `connectors_get`: `enabled`,
+  `connected`, `tested_at`, `version`, `transport`, `modules`, `features` (per feature `enabled`, `available`,
+  `missing_modules`), `catalog` (`status`, `last_run_at`, `last_success_at`, `requested`, `progress`, `counts`,
+  `errors`, `consecutive_failures`, `failing`), `queue` (`pending`, `failed`), `api_key_saved`, `api_key_expires_on`,
+  `api_key_days_left`, `api_key_warning` and `api_key_location`. Read-only: nothing is asked to Odoo. **The API key is
+  saved only in the panel and never appears in any response**; «Probar conexión», «Sincronizar ahora» and «Reintentar»
+  also run only in the panel. `connectors_update` changes the features and their settings; `odoo` has no feed, so
+  `connectors_preview` and `connectors_rotate_token` answer `-32602`.
 - `connectors_list`, `connectors_get` and `connectors_preview` are allowed to read-only and draft-only credentials
   (still administrator only); `connectors_update` and `connectors_rotate_token` need full scope.
 
