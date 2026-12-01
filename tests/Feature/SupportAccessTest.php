@@ -2,13 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Http\Middleware\EnforceSupportSession;
+use App\Http\Middleware\RecordSupportActivity;
 use App\Mcp\ToolRegistry;
 use App\Models\McpApiKey;
 use App\Models\NotFoundHit;
 use App\Models\SupportAudit;
 use App\Models\SupportSession;
 use App\Models\User;
+use App\Services\Snapshots\SnapshotService;
 use App\Services\SupportAccess\Es256Signature;
+use App\Services\SupportAccess\InvalidSupportPass;
 use App\Services\SupportAccess\SupportAccessKeys;
 use App\Services\SupportAccess\SupportActivitySummary;
 use App\Services\SupportAccess\SupportNotices;
@@ -21,9 +25,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use OpenSSLAsymmetricKey;
 use Tests\TestCase;
+use ZipArchive;
 
 /** «Acceso de soporte RügerTek» (docs/operations/support-access.md). */
 class SupportAccessTest extends TestCase
@@ -706,5 +713,122 @@ class SupportAccessTest extends TestCase
         $this->assertSame('Vio /admin/algo-nuevo', $summary->describe($unknown));
         $write = new SupportAudit(['session_id' => $session->id, 'method' => 'PUT', 'route_name' => 'admin.connectors.settings', 'path' => '/admin/connectors/amiba_chat/settings', 'subject_type' => 'connector', 'subject_label' => 'amiba_chat', 'status' => 302]);
         $this->assertSame('Editó el conector Chatbot Amiba', $summary->describe($write));
+    }
+
+    public function test_every_signed_in_admin_route_goes_through_the_support_session_and_its_record(): void
+    {
+        // Any admin screen added later (Odoo, shop, email...) is audited for support accounts only if it sits in the
+        // admin group; a route registered outside it would let a support session act without a record.
+        $checked = 0;
+        foreach (Route::getRoutes() as $route) {
+            $middleware = $route->gatherMiddleware();
+            if (! in_array('auth', $middleware, true)) {
+                continue;
+            }
+            $checked++;
+            $this->assertContains(EnforceSupportSession::class, $middleware, $route->uri());
+            $this->assertContains(RecordSupportActivity::class, $middleware, $route->uri());
+        }
+        $this->assertGreaterThan(150, $checked);
+        foreach (['admin.connectors.odoo.connection', 'admin.connectors.odoo.sync', 'admin.orders.odoo-retry', 'admin.settings.shop.update', 'admin.email.update', 'admin.shop-payments.bancard'] as $name) {
+            $this->assertContains(RecordSupportActivity::class, Route::getRoutes()->getByName($name)->gatherMiddleware(), $name);
+        }
+    }
+
+    public function test_odoo_and_shop_actions_are_recorded_and_read_by_name(): void
+    {
+        $this->enterAsSupport();
+        $secret = 'odoo-api-key-'.bin2hex(random_bytes(8));
+
+        $this->get(route('admin.connectors.show', 'odoo'))->assertOk();
+        $this->put(route('admin.connectors.odoo.connection'), ['url' => 'https://empresa.odoo.com', 'database' => 'empresa', 'login' => 'web@empresa.com', 'api_key' => $secret]);
+        $this->post(route('admin.connectors.odoo.sync'));
+
+        $audits = SupportAudit::query()->orderBy('id')->get();
+        $this->assertSame(['admin.connectors.show', 'admin.connectors.odoo.connection', 'admin.connectors.odoo.sync'], $audits->pluck('route_name')->all());
+        $this->assertSame(['connector', 'odoo'], [$audits[1]->subject_type, $audits[1]->subject_label]);
+        $this->assertContains('api_key', $audits[1]->changed_fields);
+        $this->assertStringNotContainsString($secret, json_encode(DB::table('support_audit')->get()));
+
+        $summary = app(SupportActivitySummary::class);
+        $this->assertSame('Vio el conector Odoo', $summary->describe($audits[0]));
+        $this->assertStringStartsWith('En el conector Odoo, cambió la conexión', $summary->describe($audits[1]));
+        $this->assertStringStartsWith('Pidió sincronizar el conector Odoo', $summary->describe($audits[2]));
+
+        // Shop screens: the order is named by its number, payments and Bancard by what was done.
+        $session = SupportSession::query()->sole();
+        $row = fn (string $route, array $subject = [null, null, null]) => new SupportAudit(['session_id' => $session->id, 'method' => 'POST', 'route_name' => $route, 'path' => '/admin/x', 'subject_type' => $subject[0], 'subject_id' => $subject[1], 'subject_label' => $subject[2], 'status' => 302]);
+        $this->assertSame('Reintentó enviar a Odoo el pedido «ORD-2026-000001»', $summary->describe($row('admin.orders.odoo-retry', ['order', '1', 'ORD-2026-000001'])));
+        $this->assertSame('En el pedido «ORD-2026-000001», cambió el estado', $summary->describe($row('admin.orders.transition', ['order', '1', 'ORD-2026-000001'])));
+        $this->assertSame('Confirmó el pago #7', $summary->describe($row('admin.payments.confirm', ['payment', '7', null])));
+        $this->assertSame('Cambió el ambiente de Bancard (prueba o producción)', $summary->describe($row('admin.shop-payments.environment')));
+    }
+
+    public function test_snapshots_never_carry_or_rewrite_the_support_record(): void
+    {
+        Storage::fake('public');
+        $this->enterAsSupport();
+        $this->get(route('admin.settings.index'))->assertOk();
+        $archive = app(SnapshotService::class)->create('support-record');
+
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($archive));
+        try {
+            $manifest = json_decode($zip->getFromName('manifest.json'), true, flags: JSON_THROW_ON_ERROR);
+            $exported = array_column($manifest['database']['tables'], 'name');
+            foreach (['support_sessions', 'support_audit', 'support_pass_jtis', 'support_access_changes', 'support_notice_dismissals'] as $table) {
+                $this->assertContains($table, $manifest['database']['excluded_tables']);
+                $this->assertNotContains($table, $exported);
+            }
+        } finally {
+            $zip->close();
+        }
+
+        // What happened after the archive was taken survives restoring it: a restore cannot erase the record.
+        $this->get(route('admin.pages.index'))->assertOk();
+        $before = DB::table('support_audit')->count();
+        app(SnapshotService::class)->restore($archive);
+        $this->assertSame($before, DB::table('support_audit')->count());
+        $this->assertSame(1, DB::table('support_sessions')->count());
+    }
+
+    public function test_the_signature_algorithm_is_fixed(): void
+    {
+        $valid = $this->pass();
+        [$payload] = explode('.', $valid);
+        $pem = openssl_pkey_get_details($this->privateKey)['key'];
+        $b64 = fn (string $bytes) => SupportAccessKeys::base64UrlEncode($bytes);
+        $cases = [
+            // A JWS with a header asking for "none" or HS256 is not even the pass format.
+            'jws alg none' => $b64('{"alg":"none"}').'.'.$payload.'.',
+            'jws hs256' => $b64('{"alg":"HS256"}').'.'.$payload.'.'.$b64(hash_hmac('sha256', $payload, $pem, true)),
+            // Key confusion: an HMAC keyed with the public key, padded to the ES256 length, is not an ECDSA signature.
+            'hmac with the public key' => $payload.'.'.$b64(str_repeat(hash_hmac('sha256', SupportPassVerifier::SIGNING_CONTEXT.$payload, $pem, true), 2)),
+            'zero signature' => $payload.'.'.$b64(str_repeat("\0", 64)),
+            // Signed without the domain-separation prefix.
+            'no signing context' => $payload.'.'.$b64(Es256Signature::derToRaw((function () use ($payload) {
+                openssl_sign($payload, $der, $this->privateKey, OPENSSL_ALGO_SHA256);
+
+                return $der;
+            })())),
+        ];
+        $i = 0;
+        foreach ($cases as $label => $pass) {
+            $this->withServerVariables(['REMOTE_ADDR' => '10.0.1.'.(++$i)]);
+            $this->enter($pass)->assertNotFound();
+            $this->assertGuest();
+        }
+        $this->assertSame(0, SupportSession::query()->count());
+    }
+
+    public function test_two_requests_with_the_same_pass_open_one_session(): void
+    {
+        $verifier = app(SupportPassVerifier::class);
+        $pass = $verifier->verify($this->pass());
+        $verifier->consume($pass);
+
+        // The second request, even arriving at the same time, hits the unique jti and is refused.
+        $this->expectException(InvalidSupportPass::class);
+        $verifier->consume($verifier->verify($this->pass(['jti' => $pass->jti])));
     }
 }

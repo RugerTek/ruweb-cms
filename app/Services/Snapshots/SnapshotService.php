@@ -58,6 +58,14 @@ class SnapshotService
         'carts',
         'cart_items',
         'payment_events',
+        // RügerTek support access (docs/operations/support-access.md#what-is-recorded): the record belongs to the site
+        // it happened on. It never travels and a restore never rewrites it, so nobody (a support session included)
+        // can erase or forge the client's support record, or the switch, by restoring an archive.
+        'support_sessions',
+        'support_audit',
+        'support_pass_jtis',
+        'support_access_changes',
+        'support_notice_dismissals',
     ];
 
     protected const TABLE_PRIORITY = [

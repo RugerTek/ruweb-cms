@@ -243,6 +243,17 @@ and card data are recorded only by name, like every other field. The pass itself
 `support_pass_jtis` keeps used `jti`s until the pass could no longer be valid, so a pass works once even if the first
 attempt failed later.
 
+Every signed-in admin route goes through `EnforceSupportSession` and `RecordSupportActivity` (the admin group in
+`routes/admin.php`, connectors, Odoo and shop screens included); `SupportAccessTest` fails if a route with `auth` is
+registered outside it. Connector screens without a `{connector}` parameter (`admin.connectors.odoo.sync`) are recorded
+with the connector of their route name, and the activity screen tells Odoo, order and payment actions by what they did
+(«En el conector Odoo, cambió la conexión», «Reintentó enviar a Odoo el pedido «ORD-…»»).
+
+The record is not part of snapshots: `support_sessions`, `support_audit`, `support_pass_jtis`,
+`support_access_changes` and `support_notice_dismissals` are never exported and a restore never rewrites them, so
+restoring an archive (from Developer tools, by anyone, a support session included) cannot erase or forge the record or
+the switch.
+
 ## Retention
 
 `support:prune` runs daily (`routes/console.php`). It deletes sessions that started more than

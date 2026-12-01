@@ -27,6 +27,9 @@ class SupportActivitySummary
         'admin.languages.update' => 'languages',
         'admin.cache.refresh' => 'cache',
         'admin.shop-payments.update' => 'payments',
+        'admin.shop-payments.bancard' => 'bancard',
+        'admin.shop-payments.environment' => 'bancard_environment',
+        'admin.shop-payments.bancard-test' => 'bancard_test',
         'admin.logout' => 'logout',
         'admin.support.exit' => 'exit',
     ];
@@ -63,6 +66,31 @@ class SupportActivitySummary
         'admin.support-activity.index' => 'support_activity',
         'admin.taxonomies.index' => 'taxonomies',
         'admin.users.index' => 'users',
+    ];
+
+    /** Writes on a subject told by what they do: route => support.summary.actions.<key>, with the :subject. */
+    private const ACTIONS = [
+        'admin.connectors.odoo.connection' => 'connection',
+        'admin.connectors.odoo.features' => 'features',
+        'admin.connectors.odoo.test' => 'test',
+        'admin.connectors.amiba-chat.test' => 'test',
+        'admin.connectors.odoo.sync' => 'sync',
+        'admin.connectors.meta.sync' => 'sync',
+        'admin.connectors.odoo.retry' => 'retry_failed',
+        'admin.connectors.meta.disconnect' => 'disconnect',
+        'admin.connectors.meta.catalog.select' => 'catalog',
+        'admin.connectors.meta-pixel.test' => 'test_event',
+        'admin.connectors.activate' => 'activate',
+        'admin.connectors.deactivate' => 'deactivate',
+        'admin.orders.odoo-retry' => 'odoo_retry',
+        'admin.orders.transition' => 'transition',
+        'admin.orders.resend' => 'resend',
+        'admin.orders.note' => 'note',
+        'admin.payments.confirm' => 'payment_confirm',
+        'admin.payments.fail' => 'payment_fail',
+        'admin.payments.refund' => 'payment_refund',
+        'admin.payments.refund-manual' => 'payment_refund',
+        'admin.payments.resolve' => 'payment_resolve',
     ];
 
     private const CREATED = ['store', 'create', 'upload', 'import', 'translate'];
@@ -118,6 +146,9 @@ class SupportActivitySummary
         $subject = $this->subject($audit);
         if ($subject === null) {
             return __('support.summary.request', ['method' => $audit->method, 'path' => $audit->path]);
+        }
+        if (isset(self::ACTIONS[$route])) {
+            return __('support.summary.actions.'.self::ACTIONS[$route], ['subject' => $subject]);
         }
         $action = match (true) {
             in_array($verb, self::CREATED, true) => 'created',

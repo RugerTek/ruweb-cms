@@ -104,6 +104,13 @@ class SupportActivityRecorder
         if (isset($parameters['form'], $parameters['submission']) && is_scalar($parameters['submission'])) {
             return ['submission', (string) $parameters['submission'], null];
         }
+        // A connector's own screens without a {connector} parameter (admin.connectors.odoo.sync,
+        // admin.connectors.meta.disconnect): the connector is the route's third segment.
+        $route = explode('.', (string) $request->route()?->getName());
+        if (count($route) > 3 && $route[0] === 'admin' && $route[1] === 'connectors'
+            && array_key_exists($route[2], (array) config('cms.connectors', []))) {
+            return ['connector', null, $route[2]];
+        }
         foreach ($parameters as $name => $value) {
             if (is_scalar($value) && ! in_array($name, self::QUALIFIERS, true) && preg_match('/^[0-9]{1,20}$/D', (string) $value) === 1) {
                 // `custom-code/{id}`: the resource is the route's segment (admin.custom-code.update → custom_code).
@@ -119,7 +126,7 @@ class SupportActivityRecorder
     private function label(Model $model): ?string
     {
         $attributes = $model->getAttributes();
-        foreach (['title', 'name', 'label', 'from_path', 'key', 'slug'] as $attribute) {
+        foreach (['title', 'name', 'label', 'number', 'from_path', 'key', 'slug'] as $attribute) {
             if (! array_key_exists($attribute, $attributes)) {
                 continue;
             }

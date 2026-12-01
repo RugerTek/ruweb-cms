@@ -68,6 +68,7 @@ class UserController extends Controller
     public function edit(User $user): View
     {
         abort_if($user->isSupport(), 404);
+
         return view('admin.users.edit', [
             'user' => $user,
             'roles' => config('cms.roles', []),

@@ -12,6 +12,7 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
 - Una cuenta de soporte por operador, oculta en la gestión de usuarios del cliente y sin ingreso por contraseña. Todo queda registrado (quién, cuándo, IP, páginas y nombres de campos cambiados, nunca valores) en **Actividad de soporte** y por MCP (`support_activity_list`).
 - El administrador del cliente puede apagar el acceso (activado por defecto; el cambio queda registrado y cierra las sesiones abiertas) y ve en el inicio quién entró, cuándo y por qué.
 - Comandos solo para desarrollo: `support:keypair` y `support:issue-pass`. Documentación en `docs/operations/support-access.md`, con la revisión de Ciberseguridad requerida antes de mergear.
+- Revisión de seguridad previa a Ciberseguridad: el registro de soporte (sesiones, actividad, pases usados, historial del interruptor y avisos descartados) ya no viaja en los snapshots y una restauración no lo reescribe, así nadie puede borrarlo restaurando un archivo; un test exige que toda ruta del admin con sesión pase por el control y el registro de soporte (Odoo, tienda y correo incluidos); las acciones de Odoo, pedidos, pagos y Bancard se leen por nombre en Actividad de soporte («En el conector Odoo, cambió la conexión», «Reintentó enviar a Odoo el pedido «ORD-…»») y los pedidos se nombran por su número.
 
 ## 1.6.0 - 2026-11-30
 
