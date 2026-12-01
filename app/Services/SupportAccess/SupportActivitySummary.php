@@ -3,6 +3,7 @@
 namespace App\Services\SupportAccess;
 
 use App\Connectors\ConnectorRegistry;
+use App\Http\Middleware\EnforceSupportSession;
 use App\Models\SupportAudit;
 use Illuminate\Support\Facades\Lang;
 use Throwable;
@@ -103,10 +104,14 @@ class SupportActivitySummary
 
     public function describe(SupportAudit $audit): string
     {
-        if (! $audit->isWrite()) {
-            return $this->view($audit);
+        $line = $audit->isWrite() ? $this->write($audit) : $this->view($audit);
+        if ($audit->status === 403 && in_array($audit->route_name, EnforceSupportSession::BLOCKED_ROUTES, true)) {
+            // «Borró el usuario «Pedro» (no se aplicó: no disponible en modo soporte)».
+            return $line.' '.__('support.summary.blocked');
         }
-        $line = $this->write($audit);
+        if (! $audit->isWrite()) {
+            return $line;
+        }
         if ($audit->status !== null && $audit->status >= 400) {
             $line .= ' '.__('support.summary.not_applied', ['status' => $audit->status]);
         }

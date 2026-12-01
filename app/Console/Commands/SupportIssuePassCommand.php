@@ -8,7 +8,7 @@ use App\Services\SupportAccess\SupportPassVerifier;
 use Illuminate\Console\Command;
 
 /**
- * Issues a support pass as the RuWeb Cloud console would (ES256) and prints the entry URL
+ * Issues a support pass as the RuWeb Cloud console would (ES256) and writes a local page that POSTs it to the entry
  * (docs/operations/support-access.md#try-it-locally). Development tool: it refuses unless APP_ENV is local or
  * testing AND RUWEB_SUPPORT_DEV_PRIVATE_KEY holds a P-256 key.
  */
@@ -22,7 +22,7 @@ class SupportIssuePassCommand extends Command
         {--ttl= : Support session length in seconds (60 to 14400; default 7200)}
         {--role=operacion : operacion or desarrollo}';
 
-    protected $description = 'Issue a development RügerTek support pass and print the entry URL (local/testing only)';
+    protected $description = 'Issue a development RügerTek support pass and write a page that posts it (local/testing only)';
 
     public function handle(SupportAccessKeys $keys): int
     {
@@ -79,9 +79,24 @@ class SupportIssuePassCommand extends Command
 
         $pass = SupportPassIssuer::issue($privateKey, $audience, $keys->issuer(), $email, $name, $reason, $role, $ttl === null ? null : (int) $ttl, $ticket === null ? null : (string) $ticket);
 
-        $this->line('Single-use entry URL, valid for '.SupportPassIssuer::LIFETIME.' seconds:');
-        $this->line(rtrim((string) config('app.url'), '/').'/_ruweb/support/enter?t='.$pass);
+        // The site takes the pass only in the body of a POST, as the console sends it: write a local page that posts it.
+        $action = rtrim((string) config('app.url'), '/').'/_ruweb/support/enter';
+        $page = storage_path('app/support-pass.html');
+        file_put_contents($page, self::autoPostPage($action, $pass));
+        $this->line('Single-use pass, valid for '.SupportPassIssuer::LIFETIME.' seconds. Open this page in the browser (it posts the pass to '.$action.'):');
+        $this->line($page);
 
         return self::SUCCESS;
+    }
+
+    /** A minimal page that POSTs the pass as the console does (`t` in an x-www-form-urlencoded body). */
+    public static function autoPostPage(string $action, string $pass): string
+    {
+        $action = htmlspecialchars($action, ENT_QUOTES);
+        $pass = htmlspecialchars($pass, ENT_QUOTES);
+
+        return '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Soporte RügerTek</title>'
+            .'<form method="post" action="'.$action.'"><input type="hidden" name="t" value="'.$pass.'"><button type="submit">Continuar</button></form>'
+            .'<script>document.forms[0].submit()</script>'."\n";
     }
 }

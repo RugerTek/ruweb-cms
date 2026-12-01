@@ -19,7 +19,10 @@ use App\Services\SupportAccess\SupportNotices;
 use App\Services\SupportAccess\SupportPassIssuer;
 use App\Services\SupportAccess\SupportPassVerifier;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -29,6 +32,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use OpenSSLAsymmetricKey;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 use ZipArchive;
 
@@ -64,9 +68,10 @@ class SupportAccessTest extends TestCase
         return SupportPassIssuer::issue($key ?? $this->privateKey, self::AUDIENCE, 'ruweb-cloud', $email, 'Ana', self::REASON, $role, $ttl, $ticket, $overrides);
     }
 
+    /** As the console's page does it: a form POST with the pass in the body (x-www-form-urlencoded), never in the URL. */
     private function enter(string $pass): TestResponse
     {
-        return $this->get('/_ruweb/support/enter?t='.$pass);
+        return $this->post('/_ruweb/support/enter', ['t' => $pass]);
     }
 
     private function enterAsSupport(array $overrides = [], ?int $ttl = null): User
@@ -80,7 +85,8 @@ class SupportAccessTest extends TestCase
     {
         $response = $this->enter($this->pass());
 
-        $response->assertRedirect(route('admin.dashboard'));
+        // 303: the browser follows with a GET, so the POST with the pass does not stay in the history.
+        $response->assertStatus(303)->assertRedirect(route('admin.dashboard'));
         $response->assertHeader('Referrer-Policy', 'no-referrer');
         $user = User::query()->where('email', 'ana@rugertek.com')->firstOrFail();
         $this->assertAuthenticatedAs($user);
@@ -98,7 +104,19 @@ class SupportAccessTest extends TestCase
         $this->assertEqualsWithDelta(7200, $session->started_at->diffInSeconds($session->expires_at), 2);
 
         $this->get(route('admin.dashboard'))->assertOk()->assertSee('data-support-bar', false)
-            ->assertSee(__('support.bar', ['name' => 'Ana', 'time' => $session->expires_at->timezone(config('app.timezone'))->format('H:i')], 'es'));
+            ->assertSee(__('support.bar', ['name' => 'Ana', 'email' => 'ana@rugertek.com', 'time' => $session->expires_at->timezone(config('app.timezone'))->format('H:i')], 'es'));
+    }
+
+    public function test_the_support_bar_names_the_operator_and_their_email(): void
+    {
+        $this->enterAsSupport();
+        $expires = SupportSession::query()->sole()->expires_at->timezone(config('app.timezone'))->format('H:i');
+
+        $this->get(route('admin.dashboard'))->assertOk()->assertSee('Soporte RügerTek – Ana (ana@rugertek.com) — vence '.$expires);
+        // The client's admin never sees the bar, nor the operator's email in it.
+        $this->post(route('admin.support.exit'));
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($admin)->get(route('admin.dashboard'))->assertOk()->assertDontSee('data-support-bar', false);
     }
 
     public function test_rejected_passes_answer_a_plain_404_and_never_log_or_store_the_pass(): void
@@ -183,6 +201,83 @@ class SupportAccessTest extends TestCase
         $this->assertSame(1, SupportSession::query()->count());
     }
 
+    public function test_a_get_link_with_the_pass_neither_enters_nor_consumes_nor_logs_it(): void
+    {
+        $pass = $this->pass();
+        Log::spy();
+
+        $this->get('/_ruweb/support/enter?t='.$pass)
+            ->assertStatus(405)
+            ->assertHeader('Allow', 'POST')
+            ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertSee(__('support.use_console_title', [], 'es'));
+
+        $this->assertGuest();
+        $this->assertSame(0, User::query()->count());
+        $this->assertSame(0, SupportSession::query()->count());
+        $this->assertSame(0, DB::table('support_pass_jtis')->count());
+        $this->assertSame(0, NotFoundHit::query()->count(), 'The 404 monitor must not store the URL with the pass.');
+        [$payload] = explode('.', $pass);
+        foreach (['warning', 'info', 'error', 'debug', 'notice'] as $level) {
+            Log::shouldNotHaveReceived($level, fn (string $message, array $context = []): bool => str_contains($message.json_encode($context), $payload));
+        }
+
+        // Not consumed: the same pass still enters by POST.
+        $this->enter($pass)->assertRedirect(route('admin.dashboard'));
+        $this->assertAuthenticated();
+    }
+
+    public function test_the_pass_is_read_from_the_body_only(): void
+    {
+        $pass = $this->pass();
+
+        // In the query string of a POST it is ignored: the same rejection as a missing pass.
+        $this->post('/_ruweb/support/enter?t='.$pass)->assertNotFound();
+        $this->post('/_ruweb/support/enter')->assertNotFound();
+        $this->post('/_ruweb/support/enter', ['t' => ['nested' => $pass]])->assertNotFound();
+        $this->assertGuest();
+
+        // It was never consumed, so it still enters from the body.
+        $this->enter($pass)->assertRedirect(route('admin.dashboard'));
+    }
+
+    public function test_only_the_entry_skips_the_csrf_check(): void
+    {
+        // The HTTP kernel registers the `web` group on the router when it is built.
+        app(HttpKernel::class);
+        $router = app('router');
+        $withoutCsrf = [];
+        foreach (Route::getRoutes() as $route) {
+            $middleware = $router->gatherRouteMiddleware($route);
+            // Writes that run with the session cookie (stateless routes, e.g. webhooks or the broker handoff, have none).
+            if ($route->methods() === ['GET', 'HEAD'] || ! in_array(StartSession::class, $middleware, true)) {
+                continue;
+            }
+            if (! in_array(PreventRequestForgery::class, $middleware, true)) {
+                $withoutCsrf[] = $route->getName() ?? $route->uri();
+            }
+        }
+
+        $this->assertSame(['support.enter'], $withoutCsrf);
+        $this->assertSame(['POST'], Route::getRoutes()->getByName('support.enter')->methods());
+        $this->assertContains(PreventRequestForgery::class, $router->gatherRouteMiddleware(Route::getRoutes()->getByName('admin.support.exit')));
+
+        // For real: the CSRF middleware without its unit-test bypass, and a cross-site POST as the console's page sends.
+        $this->app->bind(PreventRequestForgery::class, fn ($app) => new class($app, $app['encrypter']) extends PreventRequestForgery
+        {
+            protected function runningUnitTests()
+            {
+                return false;
+            }
+        });
+        $crossSite = ['Origin' => 'https://panel.rugertek.com', 'Sec-Fetch-Site' => 'cross-site'];
+        $this->withHeaders($crossSite)->post('/_ruweb/support/enter', ['t' => $this->pass()])->assertRedirect(route('admin.dashboard'));
+        $this->assertAuthenticated();
+        $this->withHeaders($crossSite)->post(route('admin.support.exit'))->assertStatus(419);
+        $this->assertAuthenticated();
+    }
+
     public function test_without_a_public_key_the_feature_is_off(): void
     {
         config(['cms.support_access.public_keys' => null]);
@@ -252,6 +347,54 @@ class SupportAccessTest extends TestCase
             $this->assertNull(SupportAccessKeys::parsePublicKey($value), $label);
         }
         $this->assertSame(['{"a":1,"b":2}', 'abc'], SupportAccessKeys::splitKeys(' {"a":1,"b":2} , abc ,'));
+    }
+
+    public function test_the_jwk_printed_by_azure_cli_is_accepted(): void
+    {
+        $details = openssl_pkey_get_details($this->privateKey)['ec'];
+        $x = str_pad($details['x'], 32, "\0", STR_PAD_LEFT);
+        $y = str_pad($details['y'], 32, "\0", STR_PAD_LEFT);
+        // Exactly what `az keyvault key show --query key -o json` prints with Azure CLI 2.90.0 (its key transformer and
+        // JSON output run locally): every JsonWebKey member, the private ones null, `x`/`y` in STANDARD base64 with
+        // padding (`+`, `/`, `=`), not base64url.
+        $cli = json_encode([
+            'crv' => 'P-256', 'd' => null, 'dp' => null, 'dq' => null, 'e' => null, 'k' => null, 'keyOps' => ['sign', 'verify'],
+            'kid' => 'https://kv-ruweb-soporte.vault.azure.net/keys/ruweb-support-pass/0123456789abcdef0123456789abcdef',
+            'kty' => 'EC-HSM', 'n' => null, 'p' => null, 'q' => null, 'qi' => null, 't' => null,
+            'x' => base64_encode($x), 'y' => base64_encode($y),
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        $variants = [
+            'az keyvault key show (pretty, standard base64 with padding)' => $cli,
+            'the same on one line' => (string) json_encode(json_decode($cli, true), JSON_UNESCAPED_SLASHES),
+            'standard base64 without padding' => json_encode(['kty' => 'EC', 'crv' => 'P-256', 'x' => rtrim(base64_encode($x), '='), 'y' => rtrim(base64_encode($y), '=')]),
+            'base64url without padding' => json_encode(['kty' => 'EC', 'crv' => 'P-256', 'x' => SupportAccessKeys::base64UrlEncode($x), 'y' => SupportAccessKeys::base64UrlEncode($y)]),
+            'base64url with padding' => json_encode(['kty' => 'EC', 'crv' => 'P-256', 'x' => strtr(base64_encode($x), '+/', '-_'), 'y' => strtr(base64_encode($y), '+/', '-_')]),
+        ];
+        $expected = openssl_pkey_get_details(openssl_pkey_get_public(openssl_pkey_get_details($this->privateKey)['key']))['key'];
+        foreach ($variants as $label => $jwk) {
+            $key = SupportAccessKeys::parsePublicKey($jwk);
+            $this->assertNotNull($key, $label);
+            $this->assertSame($expected, openssl_pkey_get_details($key)['key'], $label);
+        }
+
+        // With the CLI's JWK in RUWEB_SUPPORT_PUBLIC_KEYS (as .env holds it, on one line) a pass enters.
+        config(['cms.support_access.public_keys' => $variants['the same on one line']]);
+        $this->enter($this->pass())->assertRedirect(route('admin.dashboard'));
+
+        // Normalizing does not loosen the checks.
+        $rejected = [
+            'private part with a value' => json_encode(['kty' => 'EC', 'crv' => 'P-256', 'x' => base64_encode($x), 'y' => base64_encode($y), 'd' => base64_encode($x)]),
+            'x of 31 bytes' => json_encode(['kty' => 'EC', 'crv' => 'P-256', 'x' => base64_encode(substr($x, 1)), 'y' => base64_encode($y)]),
+            'x of 33 bytes' => json_encode(['kty' => 'EC', 'crv' => 'P-256', 'x' => base64_encode("\0".$x), 'y' => base64_encode($y)]),
+            'point off the curve' => json_encode(['kty' => 'EC', 'crv' => 'P-256', 'x' => base64_encode($x), 'y' => base64_encode($x)]),
+            'other curve' => json_encode(['kty' => 'EC', 'crv' => 'P-384', 'x' => base64_encode($x), 'y' => base64_encode($y)]),
+            'rsa kty' => json_encode(['kty' => 'RSA', 'crv' => 'P-256', 'x' => base64_encode($x), 'y' => base64_encode($y)]),
+            'not base64' => json_encode(['kty' => 'EC', 'crv' => 'P-256', 'x' => '***'.base64_encode($x), 'y' => base64_encode($y)]),
+            'too much padding' => json_encode(['kty' => 'EC', 'crv' => 'P-256', 'x' => base64_encode($x).'==', 'y' => base64_encode($y)]),
+        ];
+        foreach ($rejected as $label => $jwk) {
+            $this->assertNull(SupportAccessKeys::parsePublicKey($jwk), $label);
+        }
     }
 
     public function test_es256_signatures_use_the_key_vault_r_s_format(): void
@@ -424,13 +567,16 @@ class SupportAccessTest extends TestCase
         $this->enterAsSupport();
         $editor = User::factory()->create(['role' => 'editor', 'name' => 'Pedro Editor']);
 
-        $this->delete(route('admin.users.destroy', $editor))->assertRedirect();
+        // Support mode cannot delete users (test_support_mode_cannot_manage_users_nor_create_lasting_credentials), but the
+        // attempt is recorded with what it was about.
+        $this->delete(route('admin.users.destroy', $editor))->assertForbidden();
 
         $audit = SupportAudit::query()->where('method', 'DELETE')->sole();
         $this->assertSame('user', $audit->subject_type);
         $this->assertSame((string) $editor->id, $audit->subject_id);
         $this->assertSame('Pedro Editor', $audit->subject_label);
-        $this->assertSame('Borró el usuario «Pedro Editor»', app(SupportActivitySummary::class)->describe($audit));
+        $this->assertSame('Borró el usuario «Pedro Editor» (no se aplicó: no disponible en modo soporte)', app(SupportActivitySummary::class)->describe($audit));
+        $this->assertNotNull($editor->fresh());
     }
 
     public function test_the_client_admin_sees_the_activity_and_an_editor_does_not(): void
@@ -491,8 +637,15 @@ class SupportAccessTest extends TestCase
     {
         config(['cms.support_access.dev_private_key' => SupportPassIssuer::privateKeyBody($this->privateKey)]);
         $this->artisan('support:issue-pass', ['email' => 'ana@rugertek.com', '--name' => 'Ana', '--ttl' => 900, '--reason' => self::REASON, '--ticket' => 'TK-1234'])
-            ->expectsOutputToContain(self::AUDIENCE.'/_ruweb/support/enter?t=')
+            ->expectsOutputToContain(self::AUDIENCE.'/_ruweb/support/enter')
+            ->expectsOutputToContain(storage_path('app/support-pass.html'))
             ->assertSuccessful();
+        // A local page that POSTs the pass in the body, as the console does: the pass is never printed as a URL.
+        $page = (string) file_get_contents(storage_path('app/support-pass.html'));
+        @unlink(storage_path('app/support-pass.html'));
+        $this->assertStringContainsString('<form method="post" action="'.self::AUDIENCE.'/_ruweb/support/enter">', $page);
+        $this->assertMatchesRegularExpression('/<input type="hidden" name="t" value="[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}">/', $page);
+        $this->assertStringNotContainsString('?t=', $page);
         $this->artisan('support:issue-pass', ['email' => 'ana@rugertek.com'])
             ->expectsOutputToContain('--reason is required')
             ->assertFailed();
@@ -620,6 +773,74 @@ class SupportAccessTest extends TestCase
         $attempt = SupportAudit::query()->where('route_name', 'admin.support-activity.access')->firstOrFail();
         $this->assertSame(403, $attempt->status);
         $this->assertAuthenticated();
+    }
+
+    /** @return array<string, array{0: string, 1: string, 2: array<string, mixed>, 3: array<string, mixed>}> */
+    public static function blockedInSupportMode(): array
+    {
+        $user = ['name' => 'Nuevo', 'email' => 'nuevo@cliente.com.py', 'role' => 'admin', 'password' => 'Una-clave-larga-123', 'password_confirmation' => 'Una-clave-larga-123'];
+
+        return [
+            'create a user (form)' => ['GET', 'admin.users.create', [], []],
+            'create a user' => ['POST', 'admin.users.store', [], $user],
+            'edit a user (role, email, password)' => ['PUT', 'admin.users.update', ['user' => 'client'], ['name' => 'Cliente', 'email' => 'cliente@cliente.com.py', 'role' => 'admin', 'password' => 'Otra-clave-larga-123', 'password_confirmation' => 'Otra-clave-larga-123']],
+            'delete a user' => ['DELETE', 'admin.users.destroy', ['user' => 'client'], []],
+            'own email' => ['PUT', 'admin.profile.information.update', [], ['name' => 'Ana', 'email' => 'ana@gmail.com']],
+            'own password' => ['PUT', 'admin.profile.password.update', [], ['password' => 'Una-clave-larga-123', 'password_confirmation' => 'Una-clave-larga-123']],
+            'two-factor enable' => ['POST', 'admin.two-factor.enable', [], []],
+            'two-factor confirm' => ['POST', 'admin.two-factor.confirm', [], ['code' => '123456']],
+            'two-factor disable' => ['DELETE', 'admin.two-factor.disable', [], []],
+            'two-factor recovery codes' => ['POST', 'admin.two-factor.recovery', [], []],
+            'MCP key' => ['POST', 'admin.claude-mcp.api-key.generate', [], ['name' => 'Para después', 'scope' => 'full']],
+            'new feed token' => ['POST', 'admin.connectors.rotate', ['connector' => 'meta'], []],
+            'preview link of a draft' => ['POST', 'admin.editorial.share', ['type' => 'pages', 'id' => 1], ['hours' => 168]],
+        ];
+    }
+
+    #[DataProvider('blockedInSupportMode')]
+    public function test_support_mode_cannot_manage_users_nor_create_lasting_credentials(string $method, string $name, array $parameters, array $data): void
+    {
+        $client = User::factory()->create(['role' => 'editor', 'email' => 'cliente@cliente.com.py']);
+        $this->enterAsSupport();
+        $parameters = array_map(fn ($value) => $value === 'client' ? $client->id : $value, $parameters);
+        $before = [User::query()->count(), McpApiKey::query()->count(), DB::table('connectors')->count(), DB::table('editorial_preview_links')->count()];
+
+        $this->assertContains($name, EnforceSupportSession::BLOCKED_ROUTES);
+        $this->call($method, route($name, $parameters), $data)
+            ->assertForbidden()
+            ->assertSee(__('support.blocked_title', [], 'es'))
+            ->assertSee(__('support.credentials_blocked', [], 'es'));
+
+        $this->assertSame($before, [User::query()->count(), McpApiKey::query()->count(), DB::table('connectors')->count(), DB::table('editorial_preview_links')->count()]);
+        $client->refresh();
+        $this->assertSame(['editor', 'cliente@cliente.com.py'], [$client->role, $client->email]);
+        $attempt = SupportAudit::query()->where('route_name', $name)->sole();
+        $this->assertSame(403, $attempt->status);
+        $this->assertAuthenticated();
+        // The client reads the attempt as blocked in Admin > Actividad de soporte.
+        $this->assertStringEndsWith(__('support.summary.blocked', [], 'es'), app(SupportActivitySummary::class)->describe($attempt));
+    }
+
+    public function test_support_mode_sees_the_users_but_cannot_change_them(): void
+    {
+        $client = User::factory()->create(['role' => 'editor', 'name' => 'Cliente Editor']);
+        $this->enterAsSupport();
+
+        $this->get(route('admin.users.index'))->assertOk()->assertSee('Cliente Editor')
+            ->assertSee(__('support.users_blocked_notice', [], 'es'))
+            ->assertDontSee(route('admin.users.create'), false)
+            ->assertDontSee('action="'.route('admin.users.destroy', $client).'"', false);
+        $this->get(route('admin.users.edit', $client))->assertOk()->assertSee(__('support.users_blocked_notice', [], 'es'));
+        $this->putJson(route('admin.users.update', $client), ['name' => 'X', 'email' => 'x@example.com', 'role' => 'admin'])
+            ->assertForbidden()->assertJsonPath('message', __('support.blocked_title', [], 'es').'. '.__('support.credentials_blocked', [], 'es'));
+        $this->assertSame('editor', $client->fresh()->role);
+
+        // A client administrator keeps every action.
+        $this->post(route('admin.support.exit'));
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($admin)->get(route('admin.users.index'))->assertOk()
+            ->assertSee(route('admin.users.create'), false)
+            ->assertDontSee(__('support.users_blocked_notice', [], 'es'));
     }
 
     public function test_an_editor_cannot_change_the_switch(): void

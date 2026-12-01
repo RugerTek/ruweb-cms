@@ -95,8 +95,9 @@ class SupportAccessKeys
     }
 
     /**
-     * One entry of RUWEB_SUPPORT_PUBLIC_KEYS: a JWK object (`kty` EC, `crv` P-256, `x` and `y` base64url, as Azure Key
-     * Vault exports it; other members such as `kid` or `key_ops` are ignored), or a PEM SubjectPublicKeyInfo (armored
+     * One entry of RUWEB_SUPPORT_PUBLIC_KEYS: a JWK object (`kty` EC, `crv` P-256, `x` and `y` in base64url as the JWK
+     * standard says, or in standard base64 with padding as `az keyvault key show` prints them; other members such as
+     * `kid` or `keyOps`, and private members left null by the CLI, are ignored), or a PEM SubjectPublicKeyInfo (armored
      * with real or `\n` line breaks, or just its base64 body on one line). Anything else, including another curve, an
      * RSA key or a JWK carrying a private part, is null.
      */
@@ -163,18 +164,36 @@ class SupportAccessKeys
     private static function jwkToPem(string $json): ?string
     {
         $jwk = json_decode($json, true, 4);
+        // `d` is the private part of an EC key: refused when present with a value (the CLI prints `"d": null`).
         if (! is_array($jwk) || ! in_array($jwk['kty'] ?? null, ['EC', 'EC-HSM'], true) || ($jwk['crv'] ?? null) !== 'P-256'
-            || ! is_string($jwk['x'] ?? null) || ! is_string($jwk['y'] ?? null) || array_key_exists('d', $jwk)) {
+            || ! is_string($jwk['x'] ?? null) || ! is_string($jwk['y'] ?? null) || isset($jwk['d'])) {
             return null;
         }
-        $x = self::base64UrlDecode($jwk['x']);
-        $y = self::base64UrlDecode($jwk['y']);
+        $x = self::jwkCoordinate($jwk['x']);
+        $y = self::jwkCoordinate($jwk['y']);
         if ($x === null || $y === null || strlen($x) !== 32 || strlen($y) !== 32) {
             return null;
         }
         $der = hex2bin(self::P256_SPKI_PREFIX)."\x04".$x.$y;
 
         return "-----BEGIN PUBLIC KEY-----\n".chunk_split(base64_encode($der), 64, "\n")."-----END PUBLIC KEY-----\n";
+    }
+
+    /**
+     * A JWK coordinate in base64url (RFC 7518) or standard base64 (Azure CLI 2.90 prints `x`/`y` so, `+`, `/` and `=`),
+     * with or without padding: normalized to standard base64 and decoded strictly. The 32-byte length and the point
+     * being on the curve are checked by the caller and by OpenSSL.
+     */
+    private static function jwkCoordinate(string $value): ?string
+    {
+        if (preg_match('/^[A-Za-z0-9+\/_-]+={0,2}$/D', $value) !== 1) {
+            return null;
+        }
+        $base64 = strtr(rtrim($value, '='), '-_', '+/');
+        $base64 .= str_repeat('=', (4 - strlen($base64) % 4) % 4);
+        $decoded = base64_decode($base64, true);
+
+        return $decoded === false ? null : $decoded;
     }
 
     /** An armored PEM (real or `\n` breaks) or a bare base64 body, as a PEM with the given label; null otherwise. */

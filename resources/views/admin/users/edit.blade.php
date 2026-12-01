@@ -12,6 +12,10 @@
     <h1 class="text-lg font-semibold text-white">{{ __('admin.edit_user_title') }}</h1>
 </div>
 
+@if (auth()->user()->isSupport())
+    <p class="mb-6 rounded-md bg-amber-500/10 ring-1 ring-amber-500/30 px-3 py-2 text-sm text-amber-200" data-support-users-blocked>{{ __('support.users_blocked_notice') }}</p>
+@endif
+
 <form method="POST" action="{{ route('admin.users.update', $user) }}" class="max-w-3xl space-y-4">
     @csrf
     @method('PUT')

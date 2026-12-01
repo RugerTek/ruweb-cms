@@ -27,13 +27,17 @@ created by RugerTek Cybersecurity in Azure Key Vault, not exportable, and the co
 
 1. The operator clicks «Entrar al admin» for a site in the RuWeb Cloud console and writes the reason (10–500
    characters; optionally a ticket reference).
-2. The console builds the pass payload, asks Azure Key Vault to sign it (ES256) and opens
-   `https://<site>/_ruweb/support/enter?t=<pass>` in the operator's browser. The pass expires in at most 30 seconds.
-3. The site checks that support access is allowed on it, verifies the pass with the console's PUBLIC key (the only key
-   it holds), marks its `jti` as used, finds or creates the operator's support account, starts a support session
-   (reason and ticket included) and redirects to `/admin`.
-4. The operator works in the admin with a fixed bar on top: «Modo soporte RügerTek — <name> — vence 17:40 — Salir del
-   modo soporte». Only the operator sees it.
+2. The console builds the pass payload and asks Azure Key Vault to sign it (ES256). In a new tab it answers with a
+   minimal page of its own (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`, strict CSP) holding
+   `<form method="post" action="https://<site>/_ruweb/support/enter">` with a single hidden field `t` = the pass. The
+   page submits it by itself (and shows a «Continuar» button in case its script does not run). The pass expires in at
+   most 30 seconds.
+3. The site receives `POST /_ruweb/support/enter` with `t` in the `application/x-www-form-urlencoded` body. It checks
+   that support access is allowed on it, verifies the pass with the console's PUBLIC key (the only key it holds), marks
+   its `jti` as used, finds or creates the operator's support account, starts a support session (reason and ticket
+   included) and answers **303** to `/admin`, so the POST does not stay in the browser history.
+4. The operator works in the admin with a fixed bar on top: «Soporte RügerTek – <name> (<email>) — vence 17:40 — Salir
+   del modo soporte». The email is the pass's `sub`. Only the operator sees it.
 5. The session ends at its expiry whatever the activity, on «Salir del modo soporte», on logout, or as soon as the
    client turns support access off. After that the operator needs a new pass.
 
@@ -43,8 +47,21 @@ with a reason code (`switched_off`, `signature`, `reason`, …) and the IP, neve
 thrown, so the 404 monitor ([redirects.md](redirects.md)) never stores the URL. The route is throttled to 10 attempts
 per minute per IP. Responses carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 
-The pass travels in a GET URL, so it can appear in the web server's access log. That is acceptable because it lives
-seconds and works once.
+The pass travels only in the body of the POST, never in a URL. So it does not reach the web server or Cloudflare access
+logs, the browser history or a `Referer`. The site reads `t` from the body only: a `t` in the query string of the POST
+is ignored, which answers the same 404 as a missing pass.
+
+- **No CSRF check on this route, on purpose.** The POST comes from the console's origin and cannot carry this site's
+  CSRF token. `routes/support.php` turns `ValidateCsrfToken` off for `POST /_ruweb/support/enter` only
+  (`withoutMiddleware`); every other route keeps it (a test lists the routes without it and expects only this one). The
+  pass is the protection: ES256 signature, audience = this site, single use, at most 30 seconds of life. A forged
+  cross-site POST without a valid pass gets the same 404 as any other rejection.
+- **`GET /_ruweb/support/enter` no longer enters.** An old `?t=` link answers 405 (`Allow: POST`) with a page that says
+  support access starts from the console. That handler never reads the query string, so the pass is not verified, not
+  consumed and not logged, and the 404 monitor does not store the URL.
+- The session cookie is `SameSite=Lax`, so the browser does not send it on the console's cross-site POST. If someone
+  was signed in in that browser, the site cannot end that session as `replaced` (it does not see it). The new session
+  cookie replaces it in the browser, and an old support session still closes at its fixed expiry.
 
 ## Pass Format
 
@@ -105,8 +122,10 @@ the Ed25519 passes of v1 ([key types and algorithms](https://learn.microsoft.com
 entry is one of:
 
 - **JWK** (what Key Vault exports): a JSON object with `"kty": "EC"` (or `"EC-HSM"`), `"crv": "P-256"`, and `x`, `y`
-  base64url of 32 bytes each. Other members (`kid`, `key_ops`) are ignored; a JWK with a private part (`d`) is
-  refused. Put the whole value in single quotes in `.env` because it has double quotes and commas:
+  of 32 bytes each, in base64url (the JWK standard) or in standard base64 (`+`, `/`), with or without `=` padding.
+  Azure CLI 2.90 prints standard base64 with padding; the site normalizes it before decoding. Other members (`kid`,
+  `keyOps`, and the private members the CLI prints as `null`) are ignored; a JWK whose private part (`d`) has a value
+  is refused. Put the whole value in single quotes in `.env` because it has double quotes and commas:
   `RUWEB_SUPPORT_PUBLIC_KEYS='{"kty":"EC","crv":"P-256","x":"…","y":"…"}'`.
 - **PEM SubjectPublicKeyInfo**: the armored `-----BEGIN PUBLIC KEY-----` block (with real or `\n` line breaks), or
   just its base64 body on one line.
@@ -118,11 +137,13 @@ the feature is off and the entry answers 404.
 Getting the public key out of Key Vault (the private key never leaves it):
 
 ```bash
-# JWK, one line (needs jq): paste it between single quotes in RUWEB_SUPPORT_PUBLIC_KEYS
-az keyvault key show --vault-name <vault> --name ruweb-support-pass --query key -o json | jq -c '{kty: "EC", crv, x, y}'
-
-# or the PEM public key; paste the base64 lines joined into one line (or keep the armored block with \n)
+# Recommended: the PEM public key, its base64 body on one line (no BEGIN/END, no line breaks)
 az keyvault key download --vault-name <vault> --name ruweb-support-pass --encoding PEM --file ruweb-support-pass.pub.pem
+grep -v -- '-----' ruweb-support-pass.pub.pem | tr -d '\r\n'
+
+# Or the JWK, one line (needs jq), between single quotes in RUWEB_SUPPORT_PUBLIC_KEYS. The CLI prints x and y in
+# standard base64 with padding; the site accepts that as well as base64url.
+az keyvault key show --vault-name <vault> --name ruweb-support-pass --query key -o json | jq -c '{kty: "EC", crv, x, y}'
 ```
 
 The key is created by Cybersecurity, for example
@@ -198,15 +219,37 @@ reviews) already says which operator did what.
 - `role: desarrollo` also gets `can_manage_custom_code` ([custom-code.md](custom-code.md)); `operacion` does not.
 - It cannot sign in through the login form (`LoginRequest` excludes support accounts), never gets a password reset
   link, and its MCP keys are refused (`AuthenticateMcpApiKey`).
-- During support it cannot create credentials that would outlive the session: changing its own password or email,
-  two-factor setup and MCP key generation answer 403, and the attempt is recorded. It cannot change the support
-  switch either.
+- During support it cannot manage the client's users or create credentials that would outlive the session (see
+  [What Support Mode Blocks](#what-support-mode-blocks)). It cannot change the support switch either.
 - It is hidden from the client's user management (not listed, not counted, edit and delete answer 404), from
   reviewer and submission assignee lists, and from site emails to administrators (`User::clientAccounts()`).
 - If the operator's email already belongs to an ordinary user of the site, that user is **never** reused or
   converted. The entry answers 409 with a clear message, and no session starts.
 
 Support accounts are never deleted automatically, so their names keep the history readable after retention.
+
+## What Support Mode Blocks
+
+`EnforceSupportSession::BLOCKED_ROUTES` lists what a support session can never do. They would leave a way in, or a
+credential, that outlives the session. Each of these answers **403** with the page «No disponible en modo soporte» (JSON
+`message` for JSON requests). The attempt is recorded in the activity and the client reads it as «… (no se aplicó: no
+disponible en modo soporte)».
+
+| What | Routes |
+|---|---|
+| The client's users: create (there are no invitations), edit (name, email, role, password), delete | `admin.users.create`, `admin.users.store`, `admin.users.update`, `admin.users.destroy` |
+| Its own account: email, password, two-factor setup, disable and recovery codes | `admin.profile.information.update`, `admin.profile.password.update`, `admin.two-factor.enable`, `admin.two-factor.confirm`, `admin.two-factor.disable`, `admin.two-factor.recovery` |
+| MCP/API keys | `admin.claude-mcp.api-key.generate` |
+| A new feed token (a new secret feed URL) | `admin.connectors.rotate` |
+| A preview link of a draft (works without signing in for up to 7 days) | `admin.editorial.share` |
+
+Seeing stays allowed. Support can open the users list and a user's form, with the notice «No disponible en modo
+soporte»; the list hides «Nuevo usuario» and delete. Revoking MCP keys or preview links stays allowed, because it removes
+access and never grants it. Activating a feed connector for the first time creates its feed token; that stays allowed
+because setting up connectors is a support task, and the client can regenerate the token from the panel.
+
+MCP has no tool that creates users or keys. A support session cannot reach MCP anyway: a support account cannot use any
+MCP key (`AuthenticateMcpApiKey`), so `connectors_rotate_token` and the other MCP tools are out of its reach.
 
 ## Support Sessions
 
@@ -287,7 +330,8 @@ php artisan migrate
 php artisan support:issue-pass ana@rugertek.com --name=Ana --reason="Revisar el catálogo de Meta" --ticket=TK-1 --ttl=900
 ```
 
-`support:issue-pass` prints a single-use URL valid for 30 seconds; open it in the browser. `--reason` is required and
+`support:issue-pass` writes `storage/app/support-pass.html`, a page that POSTs the single-use pass (valid for 30
+seconds) to the site's entry as the console does; open that file in the browser. `--reason` is required and
 follows the claim rules. Both commands refuse to run unless `APP_ENV` is `local` or `testing`, and
 `support:issue-pass` also needs `RUWEB_SUPPORT_DEV_PRIVATE_KEY`. Real passes are issued only by the console. On
 Windows PHP builds without a default `openssl.cnf`, key generation retries with an empty configuration file.
@@ -306,7 +350,8 @@ The console side is a separate change in `RugerTek/ruweb-cloud`, agreed with its
 - Signing: `message = "ruweb-support-pass.v2\n" + payloadSegment`; `digest = SHA-256(message)`; call Key Vault
   `POST {vault}/keys/ruweb-support-pass/{version}/sign?api-version=7.4` with `{"alg":"ES256","value":"<base64url
   digest>"}`; the response `value` (base64url r‖s, 64 bytes) is the signature segment as is. The pass is
-  `payloadSegment + "." + value`. It opens the URL in a new tab, without logging the pass.
+  `payloadSegment + "." + value`. It delivers it in a new tab with the auto-POST page of [Flow](#flow) (never in a
+  URL), without logging the pass.
 - Optionally, its own log of issued passes (operator, site, reason, `jti`, time), to cross-check with each site's
   record.
 - The rotation procedure above, and an updated list of sites with their `APP_URL` origin.
