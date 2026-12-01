@@ -32,6 +32,14 @@ class SupportActivitySummary
         'admin.shop-payments.environment' => 'bancard_environment',
         'admin.shop-payments.bancard-test' => 'bancard_test',
         'admin.logout' => 'logout',
+        // Its own account and lasting keys: support mode blocks them (EnforceSupportSession::BLOCKED_ROUTES).
+        'admin.profile.information.update' => 'profile_information',
+        'admin.profile.password.update' => 'profile_password',
+        'admin.two-factor.enable' => 'two_factor',
+        'admin.two-factor.confirm' => 'two_factor',
+        'admin.two-factor.disable' => 'two_factor',
+        'admin.two-factor.recovery' => 'two_factor_recovery',
+        'admin.claude-mcp.api-key.generate' => 'mcp_key',
         'admin.support.exit' => 'exit',
     ];
 

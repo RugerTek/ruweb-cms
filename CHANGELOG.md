@@ -17,6 +17,7 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
 - La barra de soporte muestra «Soporte RügerTek – {nombre} ({correo})» del operador.
 - En modo soporte no se puede crear, editar (rol, correo, contraseña) ni borrar usuarios del cliente, ni crear claves MCP, un token nuevo del feed o enlaces de vista previa, además de lo que ya estaba bloqueado (contraseña, correo y 2FA propios): responde 403 «No disponible en modo soporte», queda registrado como intento y Actividad de soporte lo muestra «(no se aplicó: no disponible en modo soporte)». La lista de usuarios y su formulario se pueden ver, con el aviso y sin los botones de crear y borrar.
 - `RUWEB_SUPPORT_PUBLIC_KEYS` acepta el JWK tal como lo imprime `az keyvault key show` (Azure CLI 2.90): `x`/`y` en base64 estándar o base64url, con o sin relleno, y los miembros privados en `null`; sigue exigiendo EC P-256, 32 bytes por coordenada, punto en la curva y que `d` no tenga valor. La doc recomienda el PEM.
+- Prueba de punta a punta en navegador (consola local → pase por POST → admin): Actividad de soporte nombra con palabras los intentos bloqueados sobre la cuenta propia y la clave MCP («Cambió la contraseña de su usuario (no se aplicó: no disponible en modo soporte)», antes «PUT /admin/profile/password …»), y el detalle de una sesión en curso dice «Vence» (antes «Vencía»; «Venció» cuando ya venció).
 
 ## 1.6.0 - 2026-11-30
 

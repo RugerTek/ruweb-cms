@@ -597,6 +597,20 @@ class SupportAccessTest extends TestCase
         $this->actingAs($editor)->get(route('admin.support-activity.show', $session->id))->assertForbidden();
     }
 
+    public function test_the_detail_says_vence_while_the_session_is_on_and_vencio_after(): void
+    {
+        $this->enterAsSupport();
+        $session = SupportSession::query()->sole();
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->actingAs($admin)->get(route('admin.support-activity.show', $session->id))->assertOk()
+            ->assertSee('En curso')->assertSee('>Vence<', false)->assertDontSee('Venció');
+
+        $this->travelTo($session->expires_at->copy()->addMinute());
+        $this->actingAs($admin)->get(route('admin.support-activity.show', $session->id))->assertOk()
+            ->assertSee('>Venció<', false)->assertDontSee('>Vence<', false);
+    }
+
     public function test_support_activity_list_mcp_tool(): void
     {
         $this->enterAsSupport();
@@ -818,7 +832,10 @@ class SupportAccessTest extends TestCase
         $this->assertSame(403, $attempt->status);
         $this->assertAuthenticated();
         // The client reads the attempt as blocked in Admin > Actividad de soporte.
-        $this->assertStringEndsWith(__('support.summary.blocked', [], 'es'), app(SupportActivitySummary::class)->describe($attempt));
+        $line = app(SupportActivitySummary::class)->describe($attempt);
+        $this->assertStringEndsWith(__('support.summary.blocked', [], 'es'), $line);
+        // In words, not «PUT /admin/profile/information» (seen in the browser test of 2026-12-01).
+        $this->assertDoesNotMatchRegularExpression('/^(GET|POST|PUT|PATCH|DELETE) \//', $line);
     }
 
     public function test_support_mode_sees_the_users_but_cannot_change_them(): void

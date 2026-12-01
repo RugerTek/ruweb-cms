@@ -28,7 +28,7 @@
             <dd class="text-gray-200">{{ $session->started_at->timezone($tz)->format('d/m/Y H:i:s') }}</dd>
         </div>
         <div>
-            <dt class="text-xs text-gray-500">{{ $session->ended_at ? __('support.ended_at') : __('support.expires_at') }}</dt>
+            <dt class="text-xs text-gray-500">{{ $session->ended_at ? __('support.ended_at') : ($state === 'active' ? __('support.expires_at') : __('support.expired_at')) }}</dt>
             <dd class="text-gray-200">{{ $session->endedOrExpiresAt()->timezone($tz)->format('d/m/Y H:i:s') }}</dd>
         </div>
         <div>
