@@ -135,7 +135,8 @@ class McpConnectorController extends Controller
             }
             if ($settings !== []) {
                 if ($definition instanceof OdooConnector) {
-                    // Odoo ids must be options of the last «Probar conexión», like in the panel.
+                    // Odoo ids must be options of the last «Probar conexión» (any id when that list was cut or
+                    // unreadable), like in the panel.
                     app(OdooConnectionOperations::class)->checkChoices($settings, $this->registry->settings($connector));
                 }
                 $this->operations->updateSettings($user, $connector, $settings, $expected);

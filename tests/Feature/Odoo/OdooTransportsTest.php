@@ -203,10 +203,30 @@ class OdooTransportsTest extends TestCase
         $this->assertReason(OdooErrorReason::Unreachable, fn () => (new Json2OdooClient($this->credentials()))->serverInfo());
     }
 
+    public function test_json2_identity_requires_the_key_to_belong_to_the_login(): void
+    {
+        $login = [['id' => 7, 'name' => 'Bot Ruweb', 'login' => 'web@tiendaguarani.com.py']];
+
+        // The key belongs to the admin (uid 2), not to the integration user typed in the panel.
+        self::fake([
+            self::URL.'/json/2/res.users/context_get' => Http::response(['lang' => 'es_PY', 'tz' => 'America/Asuncion', 'uid' => 2]),
+            self::URL.'/json/2/res.users/search_read' => Http::response($login),
+        ]);
+        $this->assertReason(OdooErrorReason::InvalidCredentials, fn () => (new Json2OdooClient($this->credentials()))->identity());
+
+        // An answer without uid is not taken as a match.
+        self::fake([
+            self::URL.'/json/2/res.users/context_get' => Http::response(['lang' => 'es_PY']),
+            self::URL.'/json/2/res.users/search_read' => Http::response($login),
+        ]);
+        $this->assertReason(OdooErrorReason::BadResponse, fn () => (new Json2OdooClient($this->credentials()))->identity());
+    }
+
     public function test_json2_sends_named_arguments_with_the_key_in_the_header(): void
     {
         self::fake([
             self::URL.'/web/version' => Http::response(['version' => 'saas~19.1', 'version_info' => ['saas~19', 1, 0, 'final', 0, '']]),
+            self::URL.'/json/2/res.users/context_get' => Http::response(['lang' => 'es_PY', 'tz' => 'America/Asuncion', 'uid' => 7]),
             self::URL.'/json/2/res.users/search_read' => Http::response([['id' => 7, 'name' => 'Bot Ruweb', 'login' => 'web@tiendaguarani.com.py']]),
             self::URL.'/json/2/product.product/read' => Http::response([['id' => 21, 'lst_price' => 165000.0, 'qty_available' => 3.0]]),
             self::URL.'/json/2/sale.order/create' => Http::response([42]),

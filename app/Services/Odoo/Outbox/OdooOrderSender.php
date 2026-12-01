@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\Lang;
  * scheduler, never during the checkout. Steps, each safe to repeat:
  *
  * 1. Idempotency: an order whose `client_order_ref` is the site's number already exists (a previous attempt created
- *    it and the answer got lost) → it is paired, not created again.
+ *    it and the answer got lost) → it is paired, not created again. An order cancelled on the site stops here: it is
+ *    never created in Odoo (OdooOutbox::ERROR_ORDER_CANCELLED) and one already there is not confirmed.
  * 2. Customer: OdooPartnerResolver (found by email, or created; an existing partner is never edited).
  * 3. Lines: each item's `product.product` through `odoo_links` (variant, or the product of a single-variant
  *    template); an item without a pair is looked up by its SKU (`default_code`) when exactly one Odoo product has it.
@@ -39,7 +40,10 @@ final class OdooOrderSender
     /** @param array<string, mixed> $settings the connector settings */
     public function send(Order $order, OdooClient $client, array $settings): OdooSendResult
     {
-        $confirm = (bool) ($settings['confirm_orders'] ?? false);
+        // An order cancelled on the site before it reached Odoo is not created there (nor confirmed, which reserves
+        // stock). One a previous attempt already created is only paired.
+        $cancelled = $order->status === Order::STATUS_CANCELLED;
+        $confirm = ! $cancelled && (bool) ($settings['confirm_orders'] ?? false);
 
         $existing = $client->searchRead(self::MODEL, [['client_order_ref', '=', $order->number]], ['name', 'state', 'amount_total'], 1, 0, 'id asc');
         if ($existing !== []) {
@@ -49,6 +53,9 @@ final class OdooOrderSender
             }
 
             return $this->result($order, $id, $existing[0]);
+        }
+        if ($cancelled) {
+            throw new OdooOutboxError(OdooOutbox::ERROR_ORDER_CANCELLED);
         }
 
         $address = $order->shippingAddress;

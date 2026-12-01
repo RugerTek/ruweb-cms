@@ -63,10 +63,13 @@ The settings that hold an Odoo id (category or tag of the catalog filter, pricel
 sales teams) are selects with the names of that last test; the panel never calls Odoo to show them. Never tested, the
 select is disabled («Probá la conexión para ver las opciones»); an id saved earlier that Odoo no longer lists stays
 selected as «#id (no encontrado en Odoo)». A new id must be one of the listed options (panel and MCP
-`connectors_update`, `OdooConnectionOperations::checkChoices()`). Saving «Funciones» never clears an id it did not
+`connectors_update`, `OdooConnectionOperations::checkChoices()`), except in a list that may be missing some: cut at
+`OdooCapabilityProbe::CHOICES_LIMIT` (200) or empty because the user cannot read it. Those take any id, and the panel
+shows a text field with the listed names as suggestions instead of a select. Saving «Funciones» never clears an id it did not
 send: a disabled select is not submitted and the saved value stays. Changing the address or the database forgets the
-lists (they belonged to another Odoo); changing only the user, the API key or the transport keeps them until the next
-successful test, so a new key that fails does not empty the selects.
+lists (they belonged to another Odoo); changing only the user, the API key or the transport keeps them and the active
+languages until the next successful test, so a new key that fails does not empty the selects and a renewed key saved
+without testing does not bring the catalog back in English.
 
 **When the last test failed** (wrong key, database misspelled, Odoo down…) the connector is no longer shown as
 connected: an active connector's status is `failing` («Con error», red) on the card of the grid, at the top of the
@@ -75,7 +78,8 @@ detail and in MCP, with the reason (`OdooErrorReason`) and the date of the last 
 `App\Contracts\Connectors\CheckedConnector`, which `OdooConnector` implements.
 
 **Transport** (`transport` setting, «Automatic» by default): Odoo 19.0+ → **JSON-2** (`POST /json/2/<model>/<method>`,
-key in the `Authorization` header); older → **XML-RPC** (`/xmlrpc/2/object`, own codec without `ext-xmlrpc`). If JSON-2
+key in the `Authorization` header; JSON-2 has no login step, so «Test connection» asks `res.users.context_get` for the
+uid the key belongs to and refuses a key of another user than the login); older → **XML-RPC** (`/xmlrpc/2/object`, own codec without `ext-xmlrpc`). If JSON-2
 is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it. XML-RPC is removed in Odoo 22 (autumn
 2028) and Odoo Online 21.1: sites on 19+ already use JSON-2.
 
@@ -105,9 +109,9 @@ is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it.
   - `odoo` («Odoo decides», asks for confirmation): every mapped field of the linked products is overwritten.
   - Site products without a match in Odoo are never touched; products are never matched by name.
 - **Prices** (`price_source`): the sales price (`lst_price`, variant extras included) or a price list with fixed prices
-  only (a list with percentages, formulas, quantities or dates falls back to the sales price and says so). Prices are
-  taken as **VAT included**. If Odoo sells in another currency than the shop (`cms.shop.currency`, PYG) no price is
-  imported and the run fails with that message.
+  only, all of its items read (a list with percentages, formulas, quantities or dates, or none chosen, falls back to the
+  sales price and says so). Prices are taken as **VAT included**. If Odoo sells in another currency than the shop
+  (`cms.shop.currency`, PYG) no price is imported and the run fails with that message.
 - **Warehouse** (`warehouse_id`): stock of one warehouse or of all; Odoo decides the stock (`floor(qty_available)`).
   Between two syncs the site sells with its own number and the next run overwrites it with Odoo's (the shop never
   refuses a payment for stock).
@@ -123,7 +127,13 @@ is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it.
   stop after `cms.odoo.run_seconds` (40). Odoo sends `write_date` cut to the second, so a second holding more records
   than a batch (an import, a mass edit) is read by id. A large first import spreads over several minutes and the
   panel shows «Importando: 120 de 340». Writes go through `ProductOperations` with the system author «Odoo»; stock
-  through the query builder like `StockLedger`.
+  through the query builder like `StockLedger`. Odoo dates a record by the start of the transaction that saved it, so
+  once a stream has caught up, the next run reads the last 5 minutes behind its cursor once more
+  (`OdooCatalogSync::OVERLAP_SECONDS`): a save that finished after a run read past its date is not lost.
+- Changing the filter, who decides, the warehouse, the language or a fixed price of the chosen pricelist (in the panel,
+  by MCP or in Odoo) moves no `write_date`: the next run notices it and reads every product again, like «Sincronizar
+  todo». A «Sincronizar todo» pressed while a run is going wins over that run's progress; a «Sincronizar ahora» pressed
+  then stays pending for the next minute.
 
 ### Website orders (site → Odoo)
 
@@ -149,7 +159,8 @@ is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it.
 - Idempotent: before creating, it looks for a `sale.order` with `client_order_ref` = the site's order number. The
   customer is looked up by email (`=ilike`) and created only when missing (country `cms.odoo.country`, PY); an existing
   customer is never edited. Each line uses the linked `product.product`, or the only Odoo variant with the same SKU;
-  otherwise the order fails with «product not linked».
+  otherwise the order fails with «product not linked». An order cancelled on the site while it waited in the queue is
+  not created in Odoo (it fails with that reason); one a previous attempt already created is paired but not confirmed.
 
 ### Contact forms to the CRM (site → Odoo)
 
@@ -252,7 +263,8 @@ against Odoo 18 and 19 Community in Docker (2026-12-01). Confirmed there:
   `tax_ids` (19) on order lines, `image_variant_1920`;
 - `=ilike` on `res.partner.email` (case-insensitive);
 - `lang` in the context over XML-RPC (18) and JSON-2 (19), and the refusal of an inactive language;
-- API keys with a mandatory expiry of three months at most on 18 and 19.
+- API keys with a mandatory expiry of three months at most on 18 and 19;
+- JSON-2 `res.users/context_get` answers with the uid of the key's owner (19).
 
 Still open ✱, before the first client on an Odoo.sh development branch (never production):
 

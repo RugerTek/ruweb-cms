@@ -42,6 +42,12 @@ class FakeOdooClient implements OdooClient
 
     public ?OdooCredentials $credentials = null;
 
+    /**
+     * Called before every call is answered, with (method, model): something that happens on the site while Odoo is
+     * being read, such as a «Sincronizar todo» pressed in the middle of a run.
+     */
+    public ?\Closure $onCall = null;
+
     /** @var array<string, array<int, array<string, mixed>>> model => id => record */
     private array $db = [];
 
@@ -273,6 +279,9 @@ class FakeOdooClient implements OdooClient
     private function record(string $method, string $model, array $args): void
     {
         $this->calls[] = compact('method', 'model', 'args');
+        if ($this->onCall !== null) {
+            ($this->onCall)($method, $model);
+        }
         foreach ($this->failures as $index => $failure) {
             if ($failure['model'] === null || $failure['model'] === $model) {
                 unset($this->failures[$index]);

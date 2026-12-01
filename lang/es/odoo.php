@@ -145,6 +145,7 @@ return [
     'option_missing' => '#:id (no encontrado en Odoo)',
     'error_choice_unknown' => 'Esa opción no está en tu Odoo. Probá la conexión de nuevo para actualizar la lista.',
     'option_none' => '— Ninguno —',
+    'choices_open' => 'Odoo tiene más opciones de las que se listan, o no deja leerlas: escribí el número (id) del registro en Odoo o elegilo de la lista.',
     'features_saved' => 'Funciones guardadas.',
     'state_title' => 'Estado',
     'state_help' => 'La última sincronización del catálogo y la cola de pedidos y consultas que van a Odoo.',

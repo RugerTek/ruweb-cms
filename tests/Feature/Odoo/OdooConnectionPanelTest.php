@@ -5,6 +5,7 @@ namespace Tests\Feature\Odoo;
 use App\Connectors\ConnectorRegistry;
 use App\Connectors\ConnectorStatus;
 use App\Connectors\Odoo\OdooConnector;
+use App\Connectors\Odoo\OdooLanguage;
 use App\Connectors\Odoo\Transport\OdooHttpTransport;
 use App\Connectors\Odoo\Transport\XmlRpcCodec;
 use App\Models\Connector;
@@ -258,6 +259,7 @@ class OdooConnectionPanelTest extends TestCase
         Http::swap(new HttpFactory(app(Dispatcher::class)));
         Http::fake([
             self::URL.'/xmlrpc/2/common' => Http::response(self::xml(['server_version' => '19.0', 'server_version_info' => [19, 0, 0, 'final', 0, '']])),
+            self::URL.'/json/2/res.users/context_get' => Http::response(['lang' => 'es_PY', 'tz' => 'America/Asuncion', 'uid' => 7]),
             self::URL.'/json/2/res.users/search_read' => Http::response([['id' => 7, 'name' => 'Bot Ruweb', 'login' => 'web@tiendaguarani.com.py']]),
             self::URL.'/json/2/ir.module.module/search_read' => Http::response([['id' => 1, 'name' => 'product'], ['id' => 2, 'name' => 'crm']]),
             self::URL.'/json/2/res.company/search_read' => Http::response([['id' => 1, 'currency_id' => [2, 'USD']]]),
@@ -333,6 +335,8 @@ class OdooConnectionPanelTest extends TestCase
         $this->saveConnection(['api_key' => 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', 'then_test' => '1']);
         $this->assertSame(ConnectorStatus::Failing, app(ConnectorRegistry::class)->status('odoo'));
         $this->assertSame([true, 'odoo.requirement_credentials_failing'], [app(OdooConnector::class)->requirements()[0]->met, app(OdooConnector::class)->requirements()[0]->message]);
+        // The languages belong to the database too: the catalog keeps reading names in the site's language.
+        $this->assertNotNull(OdooLanguage::forSite());
 
         $lastGoodText = __('odoo.last_success', ['date' => Carbon::parse($lastGood)->format('d/m/Y H:i')]);
         $grid = $this->actingAs($this->admin)->get(route('admin.connectors.index'))->assertOk()

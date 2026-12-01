@@ -220,8 +220,21 @@ final class OdooConnectionOperations
     }
 
     /**
-     * Every Odoo id in $settings must be one of the options of the last test, or the value already saved (an option
-     * Odoo no longer lists is kept, never lost). An empty value always passes.
+     * Whether a list of the last test may be missing options, so its setting takes any Odoo id typed by hand: empty
+     * (the user cannot read that model) or cut at OdooCapabilityProbe::CHOICES_LIMIT (more records than are listed).
+     *
+     * @param  array<int, string>  $options
+     */
+    public static function openList(array $options): bool
+    {
+        return $options === [] || count($options) >= OdooCapabilityProbe::CHOICES_LIMIT;
+    }
+
+    /**
+     * Every Odoo id in $settings must be one of the options of the last test, any positive id when that list is open
+     * (openList()), or the value already saved (an option Odoo no longer lists is kept, never lost). An empty value
+     * always passes. A list the last test did not read at all (never tested, or the feature's app is missing) takes
+     * nothing new.
      *
      * @param  array<string, mixed>  $settings  the settings being saved
      * @param  array<string, mixed>  $current  the saved settings
@@ -242,7 +255,9 @@ final class OdooConnectionOperations
                 continue;
             }
             $list = self::choiceList($setting, $filter);
-            if ($list === null || ! array_key_exists((int) $value, (array) ($choices[$list] ?? [])) || ! preg_match('/^\d+$/', (string) $value)) {
+            $options = $list !== null && is_array($choices[$list] ?? null) ? $choices[$list] : null;
+            if ($options === null || preg_match('/^\d+$/', (string) $value) !== 1 || (int) $value < 1
+                || (! array_key_exists((int) $value, $options) && ! self::openList($options))) {
                 $errors[$setting] = __('odoo.error_choice_unknown');
             }
         }
@@ -357,15 +372,17 @@ final class OdooConnectionOperations
 
     /**
      * Forget the last test: it described another Odoo, user or key. With $keepChoices (same address and database, only
-     * the user, key or transport changed) the lists of the feature selects stay, so a new key that fails the test
-     * does not empty them: they are ids of the same database. The next successful test replaces them.
+     * the user, key or transport changed) what belongs to the database stays: the lists of the feature selects, so a
+     * new key that fails the test does not empty them, and the active languages, so the catalog keeps reading in the
+     * site's language (OdooLanguage::forSite()) instead of overwriting names in English after a key is renewed. The
+     * next successful test replaces them.
      */
     private function forgetTest(bool $keepChoices = false): void
     {
         $row = OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->first();
-        $choices = $keepChoices && is_array($row?->state_json['choices'] ?? null) ? $row->state_json['choices'] : null;
+        $kept = $keepChoices && is_array($row?->state_json) ? array_intersect_key($row->state_json, array_flip(['choices', 'languages', 'lang'])) : [];
         OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->update([
-            'state_json' => $choices === null ? null : json_encode(['choices' => $choices]),
+            'state_json' => $kept === [] ? null : json_encode($kept),
             'last_status' => null,
             'last_errors' => null,
             'consecutive_failures' => 0,

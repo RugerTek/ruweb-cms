@@ -322,6 +322,29 @@ class OdooOrderOutboxTest extends TestCase
         $this->assertCount(1, $this->odoo->calls('action_confirm'));
     }
 
+    public function test_an_order_cancelled_on_the_site_before_it_was_sent_is_not_created_in_odoo(): void
+    {
+        $this->connect(['confirm_orders' => true]);
+        $order = CheckoutFixtures::order([[$this->termo, 1]]);
+        OrderPlaced::dispatch($order);
+        // Odoo was down when it was placed; the seller cancels it before it comes back.
+        $order->forceFill(['status' => Order::STATUS_CANCELLED, 'cancelled_at' => now()])->save();
+
+        app(OdooOutbox::class)->run();
+
+        $this->assertSame([], $this->odoo->created('sale.order'));
+        $this->assertSame([], $this->odoo->created('res.partner'));
+        $entry = OdooOutboxEntry::query()->sole();
+        $this->assertSame([OdooOutboxEntry::STATUS_FAILED, OdooOutbox::ERROR_ORDER_CANCELLED], [$entry->status, $entry->error_reason]);
+
+        // One a previous attempt already created is paired, but not confirmed (that would reserve stock).
+        $this->odoo->create('sale.order', ['partner_id' => 8, 'client_order_ref' => $order->number, 'order_line' => []]);
+        app(OdooOutbox::class)->retry($entry);
+        app(OdooOutbox::class)->run();
+        $this->assertSame(OdooOutboxEntry::STATUS_SENT, $entry->refresh()->status);
+        $this->assertSame([], $this->odoo->calls('action_confirm'));
+    }
+
     public function test_a_quotation_created_before_a_lost_confirmation_is_confirmed_on_the_next_attempt(): void
     {
         $this->connect(['confirm_orders' => true]);

@@ -45,6 +45,7 @@ return [
     'error_bad_response' => 'Odoo answered with an error. It is retried automatically.',
     'error_unlinked_product' => 'A product is not linked with Odoo: :detail. Link it (same SKU in Odoo, or sync the catalog) and retry.',
     'error_missing_record' => 'The record no longer exists on the website.',
+    'error_order_cancelled' => 'The order was cancelled on the site before it reached Odoo: it is not created there.',
     'error_unexpected' => 'Unexpected error while sending.',
     'error_detail' => 'Odoo said: :detail',
 

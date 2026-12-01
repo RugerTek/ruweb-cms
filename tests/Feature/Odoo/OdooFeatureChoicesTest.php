@@ -3,6 +3,7 @@
 namespace Tests\Feature\Odoo;
 
 use App\Connectors\ConnectorRegistry;
+use App\Connectors\Odoo\OdooCapabilityProbe;
 use App\Connectors\Odoo\Transport\OdooHttpTransport;
 use App\Models\OdooSyncCursor;
 use App\Models\User;
@@ -144,6 +145,31 @@ class OdooFeatureChoicesTest extends TestCase
         $this->features(['shipping_product_id' => 'abc'])->assertSessionHasErrors('shipping_product_id');
         $this->assertSame(1, $this->settings()['warehouse_id']);
         $this->assertNull($this->settings()['shipping_product_id']);
+    }
+
+    public function test_a_list_cut_at_the_limit_or_unreadable_takes_a_typed_id(): void
+    {
+        $categories = [];
+        foreach (range(1, OdooCapabilityProbe::CHOICES_LIMIT) as $id) {
+            $categories[$id] = 'Categoría '.$id;
+        }
+        $this->tested(['categories' => $categories, 'teams' => []] + self::CHOICES);
+
+        $html = $this->detail()
+            ->assertSee(__('odoo.choices_open'))
+            ->assertSee('<option value="200">Categoría 200</option>', false)
+            ->getContent();
+        $this->assertMatchesRegularExpression('/<input type="text"[^>]* name="product_filter_category_id"[^>]* list="odoo-product-filter-category-id-options"/', $html);
+        $this->assertMatchesRegularExpression('/<input type="text"[^>]* name="leads_team_id"/', $html);
+        $this->assertMatchesRegularExpression('/<select id="odoo-warehouse-id" name="warehouse_id"/', $html, 'a complete list stays a select');
+
+        // A category past the 200 listed, and a team of a list the user cannot read.
+        $this->features(['product_filter_category_id' => '512', 'leads_team_id' => '3'])->assertSessionHasNoErrors();
+        $this->assertSame([512, 3], [$this->settings()['product_filter_id'], $this->settings()['leads_team_id']]);
+        $this->features(['product_filter_category_id' => '0'])->assertSessionHasErrors('product_filter_id');
+        $this->features(['leads_team_id' => 'abc'])->assertSessionHasErrors('leads_team_id');
+        // A complete list still refuses what it does not have.
+        $this->features(['warehouse_id' => '99'])->assertSessionHasErrors('warehouse_id');
     }
 
     public function test_a_saved_id_odoo_no_longer_lists_is_kept_and_shown(): void

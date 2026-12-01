@@ -46,6 +46,9 @@ final class OdooOutbox
 
     public const ERROR_MISSING_RECORD = 'missing_record';
 
+    /** The order was cancelled on the site before it reached Odoo: it is not created there. */
+    public const ERROR_ORDER_CANCELLED = 'order_cancelled';
+
     public const ERROR_UNEXPECTED = 'unexpected';
 
     /** warning of a sent order whose total in Odoo differs from the site's (taxes, shipping without a product). */

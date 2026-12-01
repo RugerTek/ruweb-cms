@@ -36,6 +36,10 @@ final class Json2OdooClient extends OdooHttpTransport
     public function identity(): OdooIdentity
     {
         $credentials = $this->credentials();
+        // JSON-2 has no login step: the key alone says who calls. `context_get` answers with the key owner's uid
+        // (checked against Odoo 19), which must be the user of the login typed in the panel.
+        $context = $this->call('res.users', 'context_get', []);
+        $ownerUid = is_array($context) && is_int($context['uid'] ?? null) ? $context['uid'] : null;
         $users = $this->records($this->call('res.users', 'search_read', [
             'domain' => [['login', '=', $credentials->login]],
             'fields' => ['id', 'name', 'login'],
@@ -43,8 +47,13 @@ final class Json2OdooClient extends OdooHttpTransport
         ]));
         $user = $users[0] ?? null;
         if (! is_array($user) || ! is_int($user['id'] ?? null)) {
-            // The key is valid but belongs to another user than the login typed in the panel.
-            throw new OdooException(OdooErrorReason::InvalidCredentials, 'The API key does not belong to that login.');
+            throw new OdooException(OdooErrorReason::InvalidCredentials, 'No Odoo user has that login.');
+        }
+        if ($ownerUid === null) {
+            throw new OdooException(OdooErrorReason::BadResponse, 'Odoo did not say who the API key belongs to.');
+        }
+        if ($ownerUid !== $user['id']) {
+            throw new OdooException(OdooErrorReason::InvalidCredentials, 'The API key belongs to another Odoo user than the login.');
         }
 
         return new OdooIdentity($user['id'], is_string($user['name'] ?? null) ? $user['name'] : '', is_string($user['login'] ?? null) ? $user['login'] : $credentials->login);

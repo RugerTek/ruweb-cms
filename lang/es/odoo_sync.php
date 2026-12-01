@@ -29,6 +29,7 @@ return [
     'error_invalid' => 'La web no aceptó los datos: :message',
     'error_image_too_large' => 'La imagen pesa más de :max MB y no se importó.',
     'error_image_type' => 'La imagen no es PNG, JPG, WebP ni GIF y no se importó.',
+    'error_pricelist_unset' => 'Elegiste precios de una lista de precios pero no cuál: se usa el precio de venta. Elegila en «Qué hace el conector».',
     'error_pricelist_missing' => 'La lista de precios elegida ya no existe en Odoo: se usa el precio de venta.',
     'error_pricelist_rules' => 'La lista de precios tiene reglas que no son precios fijos (porcentajes, fórmulas, cantidades o fechas): se usa el precio de venta.',
 ];

@@ -31,7 +31,11 @@ final class OdooAllowlist
     public const CREATE_MODELS = ['res.partner', 'sale.order', 'crm.lead', 'utm.source'];
 
     /** Business methods the site may call: model => methods. */
-    public const CALL_METHODS = ['sale.order' => ['action_confirm']];
+    public const CALL_METHODS = [
+        'sale.order' => ['action_confirm'],
+        // Read-only: JSON-2 has no login step, and this returns the uid the API key belongs to.
+        'res.users' => ['context_get'],
+    ];
 
     public static function allows(string $model, string $method): bool
     {

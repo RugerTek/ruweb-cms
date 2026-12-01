@@ -3,8 +3,9 @@
     hold an Odoo id (category, tag, pricelist, warehouse, teams, shipping product) are selects with the names read by
     the last "Test connection" ($choices, OdooConnectionOperations::choices()); the panel never calls Odoo. Never tested:
     the select is disabled (not sent, the saved id stays). A saved id Odoo no longer lists stays selected as
-    "#id (not found in Odoo)". "Forms" ticks the site's forms (`cms.forms`) or "All the forms". "Odoo decides" asks for
-    a confirmation when chosen.
+    "#id (not found in Odoo)". A list that may be missing options (OdooConnectionOperations::openList(): cut at the
+    probe's limit, or unreadable) is a text field for the id with the listed names as suggestions. "Forms" ticks the
+    site's forms (`cms.forms`) or "All the forms". "Odoo decides" asks for a confirmation when chosen.
 --}}
 @php
     $choiceField = function (string $setting, string $name, string $id, ?string $list) use ($choices, $settings, $input): string {
@@ -12,7 +13,17 @@
         if ($choices === null) {
             return '<select id="'.e($id).'" name="'.e($name).'" class="'.e($input).' opacity-60" disabled data-odoo-choices="untested"><option>'.e(__('odoo.choices_untested')).'</option></select>';
         }
-        $options = $list === null ? [] : (array) ($choices[$list] ?? []);
+        $listed = $list !== null && is_array($choices[$list] ?? null);
+        $options = $listed ? $choices[$list] : [];
+        if ($listed && \App\Services\Connectors\Odoo\OdooConnectionOperations::openList($options)) {
+            // More records than the test lists, or none readable: the id is typed, with the listed names as suggestions.
+            $html = '<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" id="'.e($id).'" name="'.e($name).'" value="'.e($value).'" class="'.e($input).'" list="'.e($id).'-options" data-odoo-choices="'.e($list).'" data-odoo-choices-open><datalist id="'.e($id).'-options">';
+            foreach ($options as $optionId => $label) {
+                $html .= '<option value="'.e((string) $optionId).'">'.e($label).'</option>';
+            }
+
+            return $html.'</datalist><p class="text-xs text-gray-500 mt-1">'.e(__('odoo.choices_open')).'</p>';
+        }
         $html = '<select id="'.e($id).'" name="'.e($name).'" class="'.e($input).'" data-odoo-choices="'.e((string) $list).'"><option value="">'.e(__('odoo.option_none')).'</option>';
         $found = false;
         foreach ($options as $optionId => $label) {

@@ -29,6 +29,7 @@ return [
     'error_invalid' => 'The site did not accept the values: :message',
     'error_image_too_large' => 'The image is larger than :max MB and was not imported.',
     'error_image_type' => 'The image is not PNG, JPG, WebP or GIF and was not imported.',
+    'error_pricelist_unset' => 'Prices come from a pricelist but none is chosen: the sales price is used. Choose one in «What the connector does».',
     'error_pricelist_missing' => 'The chosen pricelist no longer exists in Odoo: the sales price is used.',
     'error_pricelist_rules' => 'The pricelist has rules other than fixed prices (percentages, formulas, quantities or dates): the sales price is used.',
 ];

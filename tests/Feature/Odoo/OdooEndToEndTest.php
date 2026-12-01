@@ -152,6 +152,7 @@ class OdooEndToEndTest extends TestCase
 
             try {
                 $result = match (true) {
+                    $model === 'res.users' && $method === 'context_get' => ['lang' => 'es_PY', 'tz' => 'America/Asuncion', 'uid' => FakeOdooClient::UID],
                     $model === 'res.users' && $method === 'search_read' => [['id' => FakeOdooClient::UID, 'name' => 'Bot Ruweb', 'login' => $body['domain'][0][2]]],
                     $method === 'search_read' => $this->odoo->searchRead($model, $body['domain'] ?? [], $body['fields'] ?? [], (int) ($body['limit'] ?? 80), (int) ($body['offset'] ?? 0), $body['order'] ?? null, $context),
                     $method === 'read' => $this->odoo->read($model, $body['ids'], $body['fields'] ?? [], $context),

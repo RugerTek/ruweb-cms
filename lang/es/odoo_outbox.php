@@ -45,6 +45,7 @@ return [
     'error_bad_response' => 'Odoo respondió con un error. Se reintenta solo.',
     'error_unlinked_product' => 'Hay un producto sin vincular con Odoo: :detail. Vinculalo (mismo SKU en Odoo o sincronizá el catálogo) y reintentá.',
     'error_missing_record' => 'El registro ya no existe en la web.',
+    'error_order_cancelled' => 'El pedido se canceló en la web antes de llegar a Odoo: no se crea allá.',
     'error_unexpected' => 'Error inesperado al enviar.',
     'error_detail' => 'Odoo dijo: :detail',
 

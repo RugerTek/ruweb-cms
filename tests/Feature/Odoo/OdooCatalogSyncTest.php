@@ -83,7 +83,7 @@ class OdooCatalogSyncTest extends TestCase
         $this->assertSame($remera->variants->firstWhere('sku', 'REM-BAS-L-NEG')->id, $this->link('product.product', 106)->local_id);
         $this->assertSame([OdooLink::LOCAL_PRODUCT, $gorra->id], [$this->link('product.product', 121)->local_type, $this->link('product.product', 121)->local_id]);
         $this->assertNotNull($this->link('product.template', 11)->fingerprint);
-        $this->assertSame(['total' => 6, 'done' => 6], $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES)->state_json);
+        $this->assertSame(['total' => 6, 'done' => 6], $this->progress());
         $this->assertNull($remera->updated_by, 'the editorial author is no person');
 
         $this->assertSame([], $this->odoo->calls('create'), 'the catalog never writes in Odoo');
@@ -261,7 +261,7 @@ class OdooCatalogSyncTest extends TestCase
         // A full batch leaves the records of its last second (the gorra's) for the next one.
         $this->assertSame(1, $first['counts']['created']);
         $cursor = $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES);
-        $this->assertSame(['2026-11-20 10:05:00', 0, ['total' => 6, 'done' => 1]], [$cursor->cursor_write_date, $cursor->cursor_id, $cursor->state_json]);
+        $this->assertSame(['2026-11-20 10:05:00', 0, ['total' => 6, 'done' => 1]], [$cursor->cursor_write_date, $cursor->cursor_id, $this->progress()]);
         $this->assertTrue($this->sync()->due(), 'an unfinished run continues in the next minute');
 
         $runs = 1;
@@ -275,7 +275,9 @@ class OdooCatalogSyncTest extends TestCase
         $this->assertSame('ok', $result['status']);
         $this->assertSame(3, $created);
         $this->assertSame(3, Product::query()->count());
-        $this->assertSame(['total' => 6, 'done' => 6], $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES)->state_json, 'each template counted once');
+        // Each template counted once, plus the bombilla read again once: the templates stream caught up in a run the
+        // later streams left partial, so the next one read the OVERLAP_SECONDS behind its cursor (only it is that close).
+        $this->assertSame(['total' => 6, 'done' => 7], $this->progress());
         // Every read of the templates stream starts after a different cursor (the last one is the end, read again
         // empty while the following streams finish).
         $domains = array_map(fn (array $call) => json_encode($call['args']['domain']), array_values(array_filter(
@@ -298,12 +300,80 @@ class OdooCatalogSyncTest extends TestCase
         $this->assertSame('ok', $result['status']);
         $this->assertSame(3, $result['counts']['created']);
         $cursor = $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES);
-        $this->assertSame(['2026-11-29 18:00:00', 16, ['total' => 6, 'done' => 6]], [$cursor->cursor_write_date, $cursor->cursor_id, $cursor->state_json]);
+        $this->assertSame(['2026-11-29 18:00:00', 16, ['total' => 6, 'done' => 6]], [$cursor->cursor_write_date, $cursor->cursor_id, $this->progress()]);
 
         // A later edit in Odoo, in another second, is still found.
         $this->odoo->touch('product.template', 12, ['list_price' => 70000.0]);
         $this->assertSame('ok', $this->sync()->run()['status']);
         $this->assertSame(70000, $this->product(12)->price_amount->amount);
+    }
+
+    public function test_a_save_committed_after_the_run_read_past_its_date_is_read_once_more(): void
+    {
+        $this->sync()->run();
+        $cursor = $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES);
+        $mark = $cursor->cursor_write_date.'#'.$cursor->cursor_id;
+        // Odoo dates a save by the start of its transaction: the gorra (a lower id) shows up in the cursor's second
+        // after the run read it.
+        $this->assertLessThan($cursor->cursor_id, 12);
+        $this->odoo->touch('product.template', 12, ['list_price' => 71000.0]);
+        $this->odoo->stamp('product.template', 12, $cursor->cursor_write_date.'.400000');
+
+        $this->assertSame('ok', $this->sync()->run()['status']);
+
+        $this->assertSame(71000, $this->product(12)->price_amount->amount);
+        $cursor = $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES);
+        $this->assertSame([$mark, $mark], [$cursor->cursor_write_date.'#'.$cursor->cursor_id, $cursor->state_json['rewound']], 'read again once, back at the same cursor');
+    }
+
+    public function test_changing_what_the_catalog_brings_reads_every_product_again(): void
+    {
+        $this->connect(['price_source' => 'pricelist', 'pricelist_id' => 1]);
+        $this->sync()->run();
+        $this->assertNull(OdooLink::query()->where('odoo_model', 'product.template')->where('odoo_id', 14)->first(), 'the unpublished guampa stays out');
+
+        // A fixed price changed in Odoo's pricelist moves no write_date of the product.
+        $this->odoo->touch('product.pricelist.item', 1, ['fixed_price' => 61000.0]);
+        $this->sync()->run();
+        $this->assertSame(61000, $this->product(12)->price_amount->amount);
+
+        // A wider filter saved in the panel or by MCP brings the products it now includes.
+        $this->connect(['price_source' => 'pricelist', 'pricelist_id' => 1, 'product_filter' => 'all']);
+        $this->sync()->run();
+        $this->assertSame('Guampa de Palo Santo', $this->product(14)->title);
+    }
+
+    public function test_sync_requests_made_during_a_run_are_not_lost(): void
+    {
+        $this->sync()->run();
+        $this->odoo->touch('product.template', 11, ['list_price' => 1000.0]);
+
+        // «Sincronizar todo» while a batch is applied: the reset wins over the run's progress.
+        $this->odoo->onCall = function (string $method, string $model) {
+            if ($method === 'read' && $model === 'product.product') {
+                $this->odoo->onCall = null;
+                $this->sync()->requestFull();
+            }
+        };
+        $this->assertSame('partial', $this->sync()->run()['status']);
+        $this->assertNull($this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES)->cursor_write_date);
+        $this->assertNotNull($this->sync()->cursor(OdooSyncCursor::STREAM_RECONCILE)->full_requested_at);
+        $this->assertSame('ok', $this->sync()->run()['status']);
+        $this->assertNull($this->sync()->cursor(OdooSyncCursor::STREAM_RECONCILE)->full_requested_at);
+
+        // «Sincronizar ahora» while a run goes on: still pending when it ends.
+        $this->odoo->onCall = function (string $method, string $model) {
+            if ($model === 'stock.quant') {
+                $this->odoo->onCall = null;
+                $this->travel(1)->seconds();
+                $this->sync()->requestNow();
+            }
+        };
+        $this->assertSame('ok', $this->sync()->run()['status']);
+        $this->assertNotNull($this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES)->requested_at);
+        $this->assertTrue($this->sync()->due());
+        $this->sync()->run();
+        $this->assertNull($this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES)->requested_at);
     }
 
     public function test_a_single_variant_product_is_paired_with_its_active_variant(): void
@@ -420,6 +490,31 @@ class OdooCatalogSyncTest extends TestCase
 
         $this->assertSame(59000, $this->product(12)->price_amount->amount);
         $this->assertSame(189000, $this->product(13)->price_amount->amount, 'without a fixed price, the sales price');
+    }
+
+    public function test_every_item_of_a_long_pricelist_is_read(): void
+    {
+        $this->connect(['price_source' => 'pricelist', 'pricelist_id' => 1]);
+        foreach (range(1, 1000) as $ignored) {
+            $this->odoo->create('product.pricelist.item', ['pricelist_id' => 1, 'applied_on' => '1_product', 'product_tmpl_id' => 11, 'product_id' => false, 'compute_price' => 'fixed', 'fixed_price' => 99000.0, 'min_quantity' => 0.0]);
+        }
+        // Past the first 1000 items.
+        $this->odoo->create('product.pricelist.item', ['pricelist_id' => 1, 'applied_on' => '1_product', 'product_tmpl_id' => 13, 'product_id' => false, 'compute_price' => 'fixed', 'fixed_price' => 150000.0, 'min_quantity' => 0.0]);
+
+        $this->sync()->run();
+
+        $this->assertSame(150000, $this->product(13)->price_amount->amount);
+    }
+
+    public function test_prices_from_a_pricelist_without_one_chosen_say_so(): void
+    {
+        $this->connect(['price_source' => 'pricelist', 'pricelist_id' => null]);
+
+        $result = $this->sync()->run();
+
+        $this->assertSame(65000, $this->product(12)->price_amount->amount);
+        $this->assertSame('pricelist_unset', $result['errors'][0]['code']);
+        $this->assertSame(__('odoo_sync.error_pricelist_unset'), OdooCatalogSync::errorMessage($result['errors'][0]));
     }
 
     public function test_a_pricelist_with_other_rules_falls_back_to_the_sales_price_with_a_warning(): void
@@ -587,6 +682,12 @@ class OdooCatalogSyncTest extends TestCase
     private function sync(): OdooCatalogSync
     {
         return app(OdooCatalogSync::class);
+    }
+
+    /** @return array{total?: int, done?: int} the import progress the `templates` row keeps for the panel */
+    private function progress(): array
+    {
+        return array_intersect_key((array) $this->sync()->cursor(OdooSyncCursor::STREAM_TEMPLATES)->state_json, array_flip(['total', 'done']));
     }
 
     private function product(int $templateId): Product

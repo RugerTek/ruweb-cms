@@ -145,6 +145,7 @@ return [
     'option_missing' => '#:id (not found in Odoo)',
     'error_choice_unknown' => 'That option is not in your Odoo. Test the connection again to refresh the list.',
     'option_none' => '— None —',
+    'choices_open' => 'Odoo has more options than listed, or does not let them be read: type the record\'s number (id) in Odoo or pick it from the list.',
     'features_saved' => 'Features saved.',
     'state_title' => 'State',
     'state_help' => 'The last catalog sync and the queue of orders and enquiries going to Odoo.',

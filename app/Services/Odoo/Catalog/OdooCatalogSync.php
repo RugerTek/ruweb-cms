@@ -33,7 +33,13 @@ use Throwable;
  * rest of that second may follow), and a second holding more than a batch (an import, a mass edit) is read by id. The
  * first run (empty cursors) is the full import, spread over as many runs as needed; the `templates` row keeps
  * `total`/`done` in `state_json` for the panel («Importando: 120 de 340»). Applying a record twice writes nothing the
- * second time.
+ * second time, so once a stream caught up, the next run reads the OVERLAP_SECONDS behind its cursor again (once): Odoo
+ * dates a record by the start of its transaction, and one committed after the run read past that date is not lost.
+ *
+ * Changing what the catalog brings (filter, who decides, warehouse, language, the pricelist's fixed prices) moves no
+ * `write_date`: followShape() notices it and reads every product again. A «Sincronizar todo» pressed during a run
+ * resets the cursors and wins over that run's progress (advance()); a «Sincronizar ahora» pressed during a run stays
+ * pending for the next one.
  *
  * A record that cannot be applied is skipped and listed (at most MAX_ERRORS, translated by errorMessage()); Odoo not
  * answering, or a failure of the site itself (`unexpected`, logged), ends the run with `failed`, keeps every cursor and
@@ -61,7 +67,20 @@ final class OdooCatalogSync
 
     public const COUNTS = ['created', 'updated', 'unchanged', 'drafted', 'skipped', 'edited_on_site', 'images', 'stock_updated', 'missing'];
 
+    /**
+     * Seconds of `write_date` read again once after a stream caught up (stream()). Odoo stamps `write_date` with the
+     * start of the transaction, so a record saved while a run read can show up later with a date the cursor already
+     * passed: a long save, or two saves in the same second committed out of id order.
+     */
+    public const OVERLAP_SECONDS = 300;
+
+    /** Items of the chosen pricelist read per call (fixedPrices() reads them all). */
+    private const PRICELIST_PAGE = 1000;
+
     private const ORDER = 'write_date asc, id asc';
+
+    /** `requested_at` of the `templates` row when this run started: a «Sincronizar ahora» after it stays pending. */
+    private ?\DateTimeInterface $requestedAt = null;
 
     /** @var array<string, int> */
     private array $counts = [];
@@ -161,11 +180,13 @@ final class OdooCatalogSync
         $this->processed = [];
         $this->worked = false;
         $main = $this->cursor(OdooSyncCursor::STREAM_TEMPLATES);
+        $this->requestedAt = $main->requested_at;
         $main->forceFill(['last_started_at' => now(), 'last_status' => OdooSyncCursor::STATUS_RUNNING])->save();
 
         try {
             $context = $this->context();
             $this->read = ['active_test' => false] + OdooLanguage::context($context['lang']);
+            $this->followShape($context);
             $status = $this->stream(OdooSyncCursor::STREAM_TEMPLATES, OdooProductMapper::TEMPLATE, $context['template_fields'], fn (array $batch) => $this->applyTemplates($batch, $context));
             if ($status === OdooSyncCursor::STATUS_OK) {
                 $status = $this->stream(OdooSyncCursor::STREAM_VARIANTS, OdooProductMapper::VARIANT, ['product_tmpl_id', 'write_date'], function (array $batch) use ($context) {
@@ -298,6 +319,33 @@ final class OdooCatalogSync
     }
 
     /**
+     * What decides which products come and how (the filter, who decides, the warehouse, the language and the fixed
+     * prices of the pricelist) changes no `write_date` in Odoo, whether it was changed in the panel, by MCP or in the
+     * pricelist itself: when it differs from the one of the last run every product is read again (requestFull(), which
+     * also drafts what left the filter). The first run only notes it; it reads everything anyway.
+     *
+     * @param  CatalogContext  $context
+     */
+    private function followShape(array $context): void
+    {
+        $prices = $context['fixed_prices'];
+        ksort($prices['template']);
+        ksort($prices['variant']);
+        $shape = hash('sha256', (string) json_encode([$context['filter'], $context['owner'], $context['warehouse'], $context['lang'], $prices]));
+        $row = $this->cursor(OdooSyncCursor::STREAM_TEMPLATES);
+        $stored = $row->state_json['shape'] ?? null;
+        if ($stored === $shape) {
+            return;
+        }
+        if ($stored !== null) {
+            $this->requestFull();
+            $row->refresh();
+        }
+        $row->state_json = array_merge((array) $row->state_json, ['shape' => $shape]);
+        $row->save();
+    }
+
+    /**
      * The Odoo language of the site found by the last «Probar conexión», if it is still active: Odoo fails every call
      * that names an inactive language, so a language turned off since then reads in the source language instead.
      */
@@ -353,7 +401,12 @@ final class OdooCatalogSync
     private function fixedPrices(int $pricelistId): array
     {
         $none = ['template' => [], 'variant' => []];
-        $pricelist = $pricelistId > 0 ? ($this->client->read('product.pricelist', [$pricelistId], ['currency_id'])[0] ?? null) : null;
+        if ($pricelistId <= 0) {
+            $this->error('pricelist_unset');
+
+            return $none;
+        }
+        $pricelist = $this->client->read('product.pricelist', [$pricelistId], ['currency_id'])[0] ?? null;
         if ($pricelist === null) {
             $this->error('pricelist_missing');
 
@@ -363,25 +416,29 @@ final class OdooCatalogSync
 
         $wanted = ['applied_on', 'product_tmpl_id', 'product_id', 'compute_price', 'fixed_price', 'min_quantity', 'date_start', 'date_end'];
         $fields = array_values(array_intersect($wanted, array_keys($this->client->fieldsGet('product.pricelist.item'))));
-        $items = $this->client->searchRead('product.pricelist.item', [['pricelist_id', '=', $pricelistId]], $fields, 1000);
         $prices = $none;
-        foreach ($items as $item) {
-            $simple = ($item['compute_price'] ?? null) === 'fixed' && (float) ($item['min_quantity'] ?? 0) <= 1
-                && empty($item['date_start']) && empty($item['date_end']);
-            $target = match ($item['applied_on'] ?? null) {
-                '1_product' => ['template', $item['product_tmpl_id'] ?? false],
-                '0_product_variant' => ['variant', $item['product_id'] ?? false],
-                default => null,
-            };
-            if (! $simple || $target === null || ! is_array($target[1])) {
-                $this->error('pricelist_rules');
+        // Every item, page by page: a product past the first page would otherwise keep its sales price unnoticed.
+        for ($offset = 0; ; $offset += self::PRICELIST_PAGE) {
+            $items = $this->client->searchRead('product.pricelist.item', [['pricelist_id', '=', $pricelistId]], $fields, self::PRICELIST_PAGE, $offset, 'id asc');
+            foreach ($items as $item) {
+                $simple = ($item['compute_price'] ?? null) === 'fixed' && (float) ($item['min_quantity'] ?? 0) <= 1
+                    && empty($item['date_start']) && empty($item['date_end']);
+                $target = match ($item['applied_on'] ?? null) {
+                    '1_product' => ['template', $item['product_tmpl_id'] ?? false],
+                    '0_product_variant' => ['variant', $item['product_id'] ?? false],
+                    default => null,
+                };
+                if (! $simple || $target === null || ! is_array($target[1])) {
+                    $this->error('pricelist_rules');
 
-                return $none;
+                    return $none;
+                }
+                $prices[$target[0]][(int) $target[1][0]] = (float) $item['fixed_price'];
             }
-            $prices[$target[0]][(int) $target[1][0]] = (float) $item['fixed_price'];
+            if (count($items) < self::PRICELIST_PAGE) {
+                return $prices;
+            }
         }
-
-        return $prices;
     }
 
     /**
@@ -393,9 +450,21 @@ final class OdooCatalogSync
     {
         $cursor = $this->cursor($stream);
         $size = max(1, (int) config('cms.odoo.batch_size', 50));
+        $mark = self::mark($cursor);
+        $state = (array) $cursor->state_json;
+        if ($mark !== null && ($state['caught_up'] ?? null) === $mark && ($state['rewound'] ?? null) !== $mark) {
+            // The last pass read everything up to this cursor: the OVERLAP_SECONDS before it are read once more, for
+            // records committed after it with an earlier `write_date`. Only once per cursor, and never while a pass is
+            // unfinished, so a large import always moves forward.
+            $cursor->forceFill([
+                'cursor_write_date' => self::shift(self::second($cursor->cursor_write_date), -self::OVERLAP_SECONDS),
+                'cursor_id' => 0,
+                'state_json' => array_merge($state, ['rewound' => $mark]),
+            ]);
+        }
         $cursor->forceFill(['last_started_at' => now(), 'last_status' => OdooSyncCursor::STATUS_RUNNING])->save();
         if ($stream === OdooSyncCursor::STREAM_TEMPLATES && $cursor->cursor_write_date === null) {
-            $cursor->state_json = ['total' => $this->client->searchCount($model, [], ['active_test' => false]), 'done' => 0];
+            $cursor->state_json = array_merge((array) $cursor->state_json, ['total' => $this->client->searchCount($model, [], ['active_test' => false]), 'done' => 0]);
             $cursor->save();
         }
 
@@ -410,9 +479,10 @@ final class OdooCatalogSync
             if ($second !== null) {
                 $from = $cursor->cursor_write_date === $second ? (int) $cursor->cursor_id : 0;
                 $batch = $this->client->searchRead($model, self::inSecond($second, $from), $fields, $size, 0, 'id asc', $this->read);
-                if ($batch !== []) {
-                    $this->advance($cursor, $stream, $handle, $batch, $second, (int) end($batch)['id']);
-                } elseif ($from === 0) {
+                if ($batch !== [] && ! $this->advance($cursor, $stream, $handle, $batch, $second, (int) end($batch)['id'])) {
+                    return $this->reset($cursor);
+                }
+                if ($batch === [] && $from === 0) {
                     // Odoo no longer finds the second it just listed (edited meanwhile): the deadline still ends the run.
                     $this->worked = true;
                 }
@@ -429,7 +499,9 @@ final class OdooCatalogSync
             $inLast = array_filter($batch, fn (array $record) => self::second($record['write_date']) === $last);
             if (count($batch) < $size) {
                 // Everything after the cursor: the records of the last second are all here.
-                $this->advance($cursor, $stream, $handle, $batch, $last, max(array_map(fn (array $record) => (int) $record['id'], $inLast)));
+                if (! $this->advance($cursor, $stream, $handle, $batch, $last, max(array_map(fn (array $record) => (int) $record['id'], $inLast)))) {
+                    return $this->reset($cursor);
+                }
 
                 return $this->streamDone($cursor);
             }
@@ -439,33 +511,64 @@ final class OdooCatalogSync
                 continue;
             }
             // The last second may go on in the next batch, in an order by id this one cannot tell: it is read there.
-            $this->advance($cursor, $stream, $handle, array_values(array_diff_key($batch, $inLast)), $last, 0);
+            if (! $this->advance($cursor, $stream, $handle, array_values(array_diff_key($batch, $inLast)), $last, 0)) {
+                return $this->reset($cursor);
+            }
         }
     }
 
     /**
-     * Applies a batch and moves the cursor to `($second, $id)`.
+     * Applies a batch and moves the cursor to `($second, $id)`. False when the cursor is no longer the one this batch
+     * started from: «Sincronizar todo» (requestFull()) reset it meanwhile, and that reset wins over this run's progress.
      *
      * @param  list<array<string, mixed>>  $batch
      */
-    private function advance(OdooSyncCursor $cursor, string $stream, \Closure $handle, array $batch, string $second, int $id): void
+    private function advance(OdooSyncCursor $cursor, string $stream, \Closure $handle, array $batch, string $second, int $id): bool
     {
         $this->worked = true;
         $handle($batch);
-        $cursor->cursor_write_date = $second;
-        $cursor->cursor_id = $id;
+        $values = ['cursor_write_date' => $second, 'cursor_id' => $id];
         if ($stream === OdooSyncCursor::STREAM_TEMPLATES) {
-            $state = $cursor->state_json ?? [];
-            $cursor->state_json = ['total' => (int) ($state['total'] ?? 0), 'done' => (int) ($state['done'] ?? 0) + count($batch)];
+            $state = (array) $cursor->state_json;
+            $values['state_json'] = array_merge($state, ['total' => (int) ($state['total'] ?? 0), 'done' => (int) ($state['done'] ?? 0) + count($batch)]);
         }
-        $cursor->save();
+        $saved = OdooSyncCursor::query()->whereKey($cursor->getKey())
+            ->where('cursor_write_date', $cursor->getOriginal('cursor_write_date'))
+            ->where('cursor_id', $cursor->getOriginal('cursor_id'))
+            ->update(array_merge($values, isset($values['state_json']) ? ['state_json' => json_encode($values['state_json'])] : [], ['updated_at' => now()]));
+        if ($saved === 0) {
+            return false;
+        }
+        $cursor->forceFill($values)->syncOriginal();
+
+        return true;
     }
 
+    /** The stream stops where a reset left it (its cursor, from the start): the next minute's run reads from there. */
+    private function reset(OdooSyncCursor $cursor): string
+    {
+        $cursor->refresh()->forceFill(['last_status' => OdooSyncCursor::STATUS_PARTIAL, 'last_finished_at' => now()])->save();
+
+        return OdooSyncCursor::STATUS_PARTIAL;
+    }
+
+    /** Caught up: the next run reads the overlap behind this cursor once (see stream()). */
     private function streamDone(OdooSyncCursor $cursor): string
     {
-        $cursor->forceFill(['last_status' => OdooSyncCursor::STATUS_OK, 'last_finished_at' => now(), 'last_success_at' => now()])->save();
+        $cursor->forceFill([
+            'last_status' => OdooSyncCursor::STATUS_OK,
+            'last_finished_at' => now(),
+            'last_success_at' => now(),
+            'state_json' => array_merge((array) $cursor->state_json, ['caught_up' => self::mark($cursor)]),
+        ])->save();
 
         return OdooSyncCursor::STATUS_OK;
+    }
+
+    /** `second#id` of a cursor, null while it is empty. */
+    private static function mark(OdooSyncCursor $cursor): ?string
+    {
+        return $cursor->cursor_write_date === null ? null : self::second($cursor->cursor_write_date).'#'.(int) $cursor->cursor_id;
     }
 
     /**
@@ -501,7 +604,13 @@ final class OdooCatalogSync
 
     private static function nextSecond(string $second): string
     {
-        return (new \DateTimeImmutable($second, new \DateTimeZone('UTC')))->modify('+1 second')->format('Y-m-d H:i:s');
+        return self::shift($second, 1);
+    }
+
+    /** $second moved by $seconds (UTC, like Odoo's `write_date`). */
+    private static function shift(string $second, int $seconds): string
+    {
+        return (new \DateTimeImmutable($second, new \DateTimeZone('UTC')))->modify(sprintf('%+d seconds', $seconds))->format('Y-m-d H:i:s');
     }
 
     /**
@@ -574,6 +683,7 @@ final class OdooCatalogSync
         if ($this->worked && microtime(true) >= $this->deadline) {
             return OdooSyncCursor::STATUS_PARTIAL;
         }
+        $requested = $row->full_requested_at;
         $row->forceFill(['last_started_at' => now(), 'last_status' => OdooSyncCursor::STATUS_RUNNING])->save();
         // A pass cut by the deadline goes on from where it stopped, so a large catalog finishes it over several runs.
         $from = (array) (($row->state_json ?? [])['resume'] ?? []);
@@ -583,8 +693,12 @@ final class OdooCatalogSync
         $this->counts['missing'] += $result['counts']['missing'];
         $this->counts['stock_updated'] += $result['counts']['stock_updated'];
         $status = $result['complete'] ? OdooSyncCursor::STATUS_OK : OdooSyncCursor::STATUS_PARTIAL;
-        $row->forceFill(['last_status' => $status, 'last_finished_at' => now(), 'last_counts' => $result['counts'], 'state_json' => $result['complete'] ? null : ['resume' => $result['from']]]
-            + ($result['complete'] ? ['last_success_at' => now(), 'full_requested_at' => null] : []))->save();
+        // A «Sincronizar todo» pressed during the pass stays pending and starts the next pass over.
+        $latest = $row->fresh()?->full_requested_at;
+        $askedAgain = $latest !== null && ($requested === null || ! $latest->equalTo($requested));
+        $row->forceFill(['last_status' => $status, 'last_finished_at' => now(), 'last_counts' => $result['counts'], 'state_json' => $result['complete'] || $askedAgain ? null : ['resume' => $result['from']]]
+            + ($result['complete'] ? ['last_success_at' => now()] : [])
+            + ($result['complete'] && ! $askedAgain ? ['full_requested_at' => null] : []))->save();
 
         return $status;
     }
@@ -607,11 +721,18 @@ final class OdooCatalogSync
             'last_finished_at' => now(),
             'last_counts' => $this->counts,
             'last_errors' => $this->errors,
-            // An unfinished run keeps the request: the next minute continues it.
-            'requested_at' => $status === OdooSyncCursor::STATUS_PARTIAL ? $main->requested_at : null,
+            // An unfinished run keeps the request: the next minute continues it. So does a «Sincronizar ahora» pressed
+            // while this run was going: what it was pressed for may be in a stream this run had already read.
+            'requested_at' => $status === OdooSyncCursor::STATUS_PARTIAL || $this->askedDuringRun($main) ? $main->requested_at : null,
             'consecutive_failures' => $failed ? ($unreachable ? $main->consecutive_failures + 1 : $main->consecutive_failures) : 0,
         ] + ($failed ? [] : ['last_success_at' => now()]))->save();
 
         return ['status' => $status, 'counts' => $this->counts, 'errors' => $this->errors];
+    }
+
+    /** Whether the `requested_at` of $main (just refreshed) is a «Sincronizar ahora» from after this run started. */
+    private function askedDuringRun(OdooSyncCursor $main): bool
+    {
+        return $main->requested_at !== null && ($this->requestedAt === null || ! $main->requested_at->equalTo($this->requestedAt));
     }
 }
