@@ -6,7 +6,8 @@ use App\Connectors\ConnectorAction;
 use App\Connectors\ConnectorCategory;
 use App\Connectors\ConnectorRegistry;
 use App\Connectors\ConnectorRequirement;
-use App\Contracts\Connectors\Connector;
+use App\Contracts\Connectors\CheckedConnector;
+use App\Models\OdooSyncCursor;
 use Illuminate\Validation\Rule;
 
 /**
@@ -22,7 +23,7 @@ use Illuminate\Validation\Rule;
  * The panel detail is App\Http\Controllers\Admin\OdooConnectorController (connection, "Test connection", features);
  * the client comes from OdooClientFactory::make() (XML-RPC or JSON-2, behind OdooAllowlist).
  */
-class OdooConnector implements Connector
+class OdooConnector implements CheckedConnector
 {
     public const KEY = 'odoo';
 
@@ -73,7 +74,10 @@ class OdooConnector implements Connector
         return ConnectorCategory::Management;
     }
 
-    /** The connection: until it is saved the card says "Not configured yet". */
+    /**
+     * The connection: until it is saved the card says "Not configured yet". Once saved, the message (read by MCP,
+     * which lists met requirements too) says whether the last «Probar conexión» worked, failed or is still to do.
+     */
     public function requirements(): array
     {
         $registry = app(ConnectorRegistry::class);
@@ -82,13 +86,31 @@ class OdooConnector implements Connector
             && trim((string) ($settings['database'] ?? '')) !== ''
             && trim((string) ($settings['login'] ?? '')) !== ''
             && $registry->record(self::KEY)?->secret(self::SECRET_API_KEY) !== null;
+        $message = match (true) {
+            ! $met => 'odoo.requirement_credentials',
+            $this->failing() => 'odoo.requirement_credentials_failing',
+            $this->lastTest() === OdooSyncCursor::STATUS_OK => 'odoo.requirement_credentials_met',
+            default => 'odoo.requirement_credentials_untested',
+        };
 
         return [new ConnectorRequirement(
             self::REQUIREMENT_CREDENTIALS,
             $met,
-            'odoo.requirement_credentials',
+            $message,
             $met ? null : new ConnectorAction('admin.connectors.show', 'odoo.action_configure', null, 'GET'),
         )];
+    }
+
+    /** The last «Probar conexión» could not connect (OdooConnectionOperations::test()); a later success clears it. */
+    public function failing(): bool
+    {
+        return $this->lastTest() === OdooSyncCursor::STATUS_FAILED;
+    }
+
+    /** `last_status` of the `connection` row: ok, failed, or null while never tested (or the connection changed). */
+    private function lastTest(): ?string
+    {
+        return OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->value('last_status');
     }
 
     public function defaults(): array

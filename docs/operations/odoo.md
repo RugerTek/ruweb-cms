@@ -16,7 +16,7 @@ enquiries are saved on the site as always and sent later.
 
 ## Requirements
 
-- **Odoo 16 or later** (18 and 19 recommended: the tests cover their field and transport differences with the fake). Older versions are refused by
+- **Odoo 16 or later** (18 and 19 recommended: tried on both, and the tests cover their field and transport differences). Older versions are refused by
   «Probar conexión» with «Your Odoo version is too old».
 - **An Odoo with the external API**: Odoo.sh, Odoo installed on the client's own server (on-premise) or Odoo Online on
   the **Custom** plan. Odoo Online **Standard** and One App Free do not include the external API: the connector cannot
@@ -39,22 +39,22 @@ enquiries are saved on the site as always and sent later.
    - Orders: **Sales / User: Own documents only** is enough to create quotations and customers.
    - CRM: **Sales / User** with the CRM app (it creates `crm.lead` and reads `utm.*`).
 2. Sign in as that user: on the name (top right) > **My profile / Preferences > Account Security > New API Key**. Name it
-   (for example «Website») and pick its duration. **On Odoo 19 a key lasts three months at most**: write down the day
-   it expires.
+   (for example «Website») and pick its duration. **Odoo asks for an expiry date and a key lasts three months at most**
+   (checked on Odoo 18 and 19): write down the day it expires.
 3. In the site: **Admin > Connectors > Odoo > Connection**: the Odoo address (only its origin is kept,
    `https://acme.odoo.com/odoo/sales` → `https://acme.odoo.com`), the database (on Odoo.sh the branch name, for example
    `acme-main-1234567`), the user's login, the API key and, optionally, **The API key expires on**. «Guardar y probar».
 4. Activate the card and turn on the features you need.
 
-The panel warns **14 days before the expiry date** (on the card of the Connectors grid and on the detail) and again once
-it passed. Odoo does not tell the site when a key expires: the warning relies on the date the administrator types.
+The panel warns **14 days before the expiry date**, whatever the Odoo version (on the card of the Connectors grid and
+on the detail), and again once it passed. Odoo does not tell the site when a key expires: the warning relies on the date the administrator types.
 When the key is replaced, the new expiry date goes in the same form.
 
 ## «Probar conexión»
 
 It reads `common.version` (no login), picks the transport, signs in, lists the installed apps, checks the access of the
-user on each feature's models and reads the options of the feature settings (categories, tags, warehouses, price
-lists, sales teams). The result is stored without secrets in the `connection` row of `odoo_sync_cursors` and shown as
+user on each feature's models, reads the active languages (`res.lang`, see «Language» below) and the options of the
+feature settings (categories, tags, warehouses, price lists, sales teams). The result is stored without secrets in the `connection` row of `odoo_sync_cursors` and shown as
 ✓/✗ per feature. Each failure has its own message (`App\Connectors\Odoo\OdooErrorReason`): address unreachable, not an
 Odoo, database not found, wrong user or key (or expired), plan without API, version too old, app missing, access
 denied.
@@ -63,7 +63,16 @@ The settings that hold an Odoo id (category or tag of the catalog filter, pricel
 sales teams) are selects with the names of that last test; the panel never calls Odoo to show them. Never tested, the
 select is disabled («Probá la conexión para ver las opciones»); an id saved earlier that Odoo no longer lists stays
 selected as «#id (no encontrado en Odoo)». A new id must be one of the listed options (panel and MCP
-`connectors_update`, `OdooConnectionOperations::checkChoices()`).
+`connectors_update`, `OdooConnectionOperations::checkChoices()`). Saving «Funciones» never clears an id it did not
+send: a disabled select is not submitted and the saved value stays. Changing the address or the database forgets the
+lists (they belonged to another Odoo); changing only the user, the API key or the transport keeps them until the next
+successful test, so a new key that fails does not empty the selects.
+
+**When the last test failed** (wrong key, database misspelled, Odoo down…) the connector is no longer shown as
+connected: an active connector's status is `failing` («Con error», red) on the card of the grid, at the top of the
+detail and in MCP, with the reason (`OdooErrorReason`) and the date of the last successful test, if there was one
+(«Última prueba buena»). A successful test brings it back to `connected`. The status comes from
+`App\Contracts\Connectors\CheckedConnector`, which `OdooConnector` implements.
 
 **Transport** (`transport` setting, «Automatic» by default): Odoo 19.0+ → **JSON-2** (`POST /json/2/<model>/<method>`,
 key in the `Authorization` header); older → **XML-RPC** (`/xmlrpc/2/object`, own codec without `ext-xmlrpc`). If JSON-2
@@ -76,8 +85,19 @@ is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it.
 
 `App\Services\Odoo\Catalog\OdooCatalogSync`, command `odoo:sync-catalog`.
 
-- **Which products** (`product_filter`): always `sale_ok` and active, plus «published on the website» (`published`,
-  needs `website_sale`), a category and its children (`category`), a tag (`tag`) or all (`all`).
+- **Which products** (`product_filter`): always `sale_ok`, active and of type goods (`consu`), plus «published on the
+  website» (`published`, needs `website_sale`), a category and its children (`category`), a tag (`tag`) or all (`all`).
+  **Services and combos are left out on purpose** (the panel says so under the filter): a service is not shipped and a
+  combo is a bundle Odoo prices from its parts, never sold as such on the website. A linked product that turns into a
+  service or a combo in Odoo is outside the filter: it becomes a draft like an archived one, and is published again
+  if it goes back to goods.
+- **Language**: names, sales descriptions and attribute values come in the site's base language. Odoo answers
+  translatable fields in the context `lang` and, without it, in its source language (English), whatever the API user's
+  language. «Probar conexión» stores the active languages and each run sends the code of the site's base language
+  (`App\Connectors\Odoo\OdooLanguage`: `es` → `es_PY`, else `es_419`, `es_ES` or any `es_*`). Odoo refuses a
+  language that is not active («Invalid language code»), so when Odoo has none for the site the panel warns and the
+  texts arrive in English; a language turned off after the test is checked at the start of each run and dropped. What
+  the site writes in Odoo (the order's note line, the CRM lead) is already in the site's language.
 - **Who decides** (`product_owner`):
   - `keep_manual` (default): products created by the connector are updated in full; products that already existed on
     the site and were matched by SKU (`default_code` = `sku`) only get **price and stock**. A product created by the
@@ -115,10 +135,17 @@ is turned off on a 19+ server, «Automatic» falls back to XML-RPC and notes it.
 - **Confirm in Odoo** (`confirm_orders`, off): off leaves a **quotation**; on calls `action_confirm` (Odoo reserves
   stock and starts its deliveries and invoices).
 - **Shipping product** (`shipping_product_id`): an Odoo service product for the shipping line; without it the cost is
-  written in a note line and Odoo's total ends lower (the order shows «total differs»).
+  written in a note line and Odoo's total ends lower (the order shows «total differs»). **The shipping product must
+  have no tax, or a tax-included price**: the site sends the shipping cost as it charged it (VAT included), and with
+  a tax added on top Odoo's total is higher and the order shows «El total en Odoo es distinto».
 - Delivery address, payment method and the customer's notes go in a last note line of the order (`line_note`), never in
   the order's `note`: since Odoo 16 that is the company's «Terms and conditions», printed on the quotation.
 - **Sales team** (`orders_team_id`), optional.
+- **No salesperson** (`user_id` sent as `false`): by default Odoo makes the customer's salesperson or, without one, the
+  creator (the integration user) the salesperson. Neither is right for a web order, and with an integration user on
+  «Sales / User: own documents only» a customer that has another salesperson even makes the order lines fail with an
+  access error. Verified on Odoo 19: with `false` the order stays without salesperson after `action_confirm` and keeps
+  its team; the seller assigns it in Odoo.
 - Idempotent: before creating, it looks for a `sale.order` with `client_order_ref` = the site's order number. The
   customer is looked up by email (`=ilike`) and created only when missing (country `cms.odoo.country`, PY); an existing
   customer is never edited. Each line uses the linked `product.product`, or the only Odoo variant with the same SKU;
@@ -133,6 +160,9 @@ the contact form after it is saved (only submissions that passed reCAPTCHA).
   stored separated by commas.
 - **Source** (`lead_source`, default «Website <domain>», created in `utm.source` when missing; medium «Website») and
   **sales team** (`leads_team_id`).
+- **No salesperson** (`user_id` sent as `false`): without it Odoo makes the integration user the salesperson of every
+  lead. Verified on Odoo 19: the lead stays without salesperson and keeps the chosen team; the team only assigns one
+  if the seller turned on Odoo's own lead assignment.
 - The lead's description carries `[Ruweb #<id>]`, so a lead is never created twice.
 
 ## The outbox: retries and order states
@@ -150,7 +180,7 @@ On the order (**Admin > Orders > order**, administrators and editors see it):
 
 | State | Shown |
 |---|---|
-| `pending` | «Waiting to be sent» and the next attempt |
+| `pending` | «Waiting to be sent», the next attempt and, while it is later than now, **Reintentar ahora** (administrators): the order is due at once, keeping its attempts (use it when Odoo is back) |
 | `sending` | «Sending» |
 | `sent` | «Sent», the Odoo reference (`S00042`), «Open in Odoo», quotation or confirmed, and «total differs» when it applies |
 | `failed` | «Could not be sent», the reason in plain words and **Reintentar** (administrators) |
@@ -163,7 +193,7 @@ back to the queue; the same as `odoo:send-outbox --retry-failed`).
 The card of the Connectors grid and the detail show, without depending on email
 ([email.md](email.md): no panel feature may depend on mail going out):
 
-- the API key expiring within 14 days, or expired;
+- the API key expiring within 14 days, or expired (any Odoo version: 18 and 19 both cap keys at three months);
 - **Odoo does not answer** after `cms.odoo.failing_runs_before_alert` (5) catalog runs in a row that could not reach
   Odoo (the site keeps selling with what it last brought);
 - sends to Odoo that failed.
@@ -182,14 +212,18 @@ when it is resolved).
 ## MCP
 
 `connectors_list` and `connectors_get` return for `odoo` an `odoo_status` block ([mcp.md](mcp.md#connectors)):
-`enabled`, `connected`, `tested_at`, `version`, `transport`, `modules`, `features` (`enabled`, `available`,
+`enabled`, `connected`, `tested_at`, `test` (`status` ok / failed / null when not tested since the connection changed,
+`reason` and `message` of a failed test, `last_success_at`), `version`, `transport`, `modules`, `language` (the Odoo code the catalog is read
+in, or null), `features` (`enabled`, `available`,
 `missing_modules` per feature), `catalog` (`status`, `last_run_at`, `last_success_at`, `requested`, `progress`,
 `counts`, `errors` as texts, `consecutive_failures`, `failing`), `queue` (`pending`, `failed`), `api_key_saved`,
 `api_key_expires_on`, `api_key_days_left`, `api_key_warning` and `api_key_location`. It is read-only and never asks
 Odoo anything. `connectors_update` can change the features and their settings (validated by `rules()`) and the
 connection (through `OdooConnectionOperations::saveConnection()`, like the panel), never the API key. The card's
 actions are the tools `odoo_test` («Probar conexión»), `odoo_sync {full?}` («Sincronizar ahora» / «Sincronizar todo»)
-and `odoo_retry {order_id?}` («Reintentar» one order or every failed sending), with the same operations as the panel.
+and `odoo_retry {order_id?}` («Reintentar» one order or every failed sending; on an order still waiting for a later
+attempt, «Reintentar ahora»), with the same operations as the panel. The `odoo_credentials` requirement says whether
+the connection is missing, saved but not tested, working, or saved with a failed last test.
 **Saving the API key exists only in the panel.**
 
 ## Security
@@ -209,14 +243,23 @@ and `odoo_retry {order_id?}` («Reintentar» one order or every failed sending),
 
 ## To verify against a real Odoo ✱
 
-The connector is built and tested against `tests/Support/FakeOdooClient.php` and recorded answers. Before the first
-client, check on an Odoo.sh development branch (never production):
+The connector is built and tested against `tests/Support/FakeOdooClient.php` and recorded answers, and was tried
+against Odoo 18 and 19 Community in Docker (2026-12-01). Confirmed there:
+
+- `GET /web/version` answers on 19 (404 on 18, which is why «Automatic» asks `common.version` over XML-RPC first);
+- a «Sales / User» can read `ir.module.module` (the plan B through `ir.model` stays for stricter users);
+- field names: `product_tag_ids`, `type` (`consu`/`service`/`combo`) and `is_storable` on 18 and 19, `tax_id` (18) /
+  `tax_ids` (19) on order lines, `image_variant_1920`;
+- `=ilike` on `res.partner.email` (case-insensitive);
+- `lang` in the context over XML-RPC (18) and JSON-2 (19), and the refusal of an inactive language;
+- API keys with a mandatory expiry of three months at most on 18 and 19.
+
+Still open ✱, before the first client on an Odoo.sh development branch (never production):
 
 - the exact message of Odoo Online Standard without API (today matched as «plan without API» by text);
-- JSON-2 on a 19 server: the 404 of a missing model and of JSON-2 turned off, and `GET /web/version`;
-- field names per version: `product_tag_ids`, `type`/`is_storable` (18+), `tax_id`/`tax_ids` (19), `image_variant_1920`;
-- whether a «Sales / User» can read `ir.module.module` (otherwise the plan B through `ir.model` is used);
-- `=ilike` on `res.partner.email`, the default `type` of `crm.lead` and the «Open in Odoo» URL on 17+ (`/odoo/sales/<id>`);
+- JSON-2 on a 19 server: the 404 of a missing model and of JSON-2 turned off;
+- the default `type` of `crm.lead` (with and without «Leads» turned on in the CRM settings) and the «Open in Odoo»
+  URL on 17+ (`/odoo/sales/<id>`);
 - prices with or without VAT in Odoo's default sales tax;
 - a full import of a real catalog within `cms.odoo.run_seconds` on shared hosting.
 

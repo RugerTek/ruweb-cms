@@ -17,7 +17,7 @@
         : match ($status) {
             \App\Connectors\ConnectorStatus::Connected => 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/25',
             \App\Connectors\ConnectorStatus::Available => 'bg-sky-500/10 text-sky-300 ring-sky-500/25',
-            \App\Connectors\ConnectorStatus::NeedsReconnect => 'bg-red-500/10 text-red-300 ring-red-500/25',
+            \App\Connectors\ConnectorStatus::NeedsReconnect, \App\Connectors\ConnectorStatus::Failing => 'bg-red-500/10 text-red-300 ring-red-500/25',
             default => 'bg-amber-500/10 text-amber-300 ring-amber-500/25',
         };
     $dot = $paused
@@ -25,7 +25,7 @@
         : match ($status) {
             \App\Connectors\ConnectorStatus::Connected => 'bg-emerald-400',
             \App\Connectors\ConnectorStatus::Available => 'bg-sky-400',
-            \App\Connectors\ConnectorStatus::NeedsReconnect => 'bg-red-400',
+            \App\Connectors\ConnectorStatus::NeedsReconnect, \App\Connectors\ConnectorStatus::Failing => 'bg-red-400',
             default => 'bg-amber-400',
         };
     // Icon tile tint per service: same size and shape for every connector, only the hue changes.
@@ -135,8 +135,8 @@
                 <p data-amiba-chat-status="{{ $amibaHidden ? 'not_on_checkout' : 'every_page' }}">{{ $amibaHidden ? __('amiba_chat.card_live_not_checkout') : __('amiba_chat.card_live') }}</p>
             @endif
 
-            @if($key === \App\Connectors\Odoo\OdooConnector::KEY && ! $detail)
-                @include('admin.connectors._odoo-card')
+            @if($key === \App\Connectors\Odoo\OdooConnector::KEY)
+                @include('admin.connectors._odoo-card', ['detail' => $detail])
             @endif
 
             @if($metaConnection?->needsReconnect())

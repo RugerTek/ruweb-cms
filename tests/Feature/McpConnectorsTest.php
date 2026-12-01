@@ -337,6 +337,7 @@ class McpConnectorsTest extends TestCase
         $before = $get()['odoo_status'];
         $this->assertSame([false, false, null, false, ['pending' => 0, 'failed' => 0], null], [$before['enabled'], $before['connected'], $before['catalog']['status'], $before['api_key_saved'], $before['queue'], $before['api_key_days_left']]);
         $this->assertNull($before['features']['catalog']['available']);
+        $this->assertNull($before['language']);
 
         $key = '0f9c2b7e4d1a8c3e5b6f7a9d0e1c2b3a4f5e6d7c';
         app(OdooConnectionOperations::class)->saveConnection($this->admin, [
@@ -346,7 +347,7 @@ class McpConnectorsTest extends TestCase
         $ciphertext = (string) Connector::where('key', 'odoo')->firstOrFail()->getRawOriginal('secrets');
         OdooSyncCursor::query()->create(['stream' => OdooSyncCursor::STREAM_CONNECTION, 'last_status' => 'ok', 'last_finished_at' => now(), 'state_json' => [
             'version' => '19.0', 'major' => 19, 'minor' => 0, 'saas' => false, 'transport' => 'json2', 'uid' => 7, 'user_name' => 'Web', 'login' => 'web@tiendaguarani.com.py',
-            'modules' => ['product', 'stock', 'sale', 'crm'],
+            'modules' => ['product', 'stock', 'sale', 'crm'], 'languages' => ['en_US', 'es_PY'],
         ]]);
         OdooSyncCursor::query()->create(['stream' => OdooSyncCursor::STREAM_TEMPLATES, 'last_status' => 'failed', 'last_finished_at' => now(), 'consecutive_failures' => 5,
             'last_counts' => ['created' => 3, 'updated' => 1], 'last_errors' => [['code' => 'odoo', 'params' => ['reason' => 'timeout', 'detail' => ''], 'odoo_id' => null, 'name' => null]]]);
@@ -355,6 +356,7 @@ class McpConnectorsTest extends TestCase
 
         $odoo = $get()['odoo_status'];
         $this->assertSame([true, '19.0', 'json2', true, 10, 'expiring'], [$odoo['connected'], $odoo['version'], $odoo['transport'], $odoo['api_key_saved'], $odoo['api_key_days_left'], $odoo['api_key_warning']]);
+        $this->assertSame('es_PY', $odoo['language'], 'the catalog language for the Spanish site');
         $this->assertSame(['enabled' => false, 'available' => true, 'missing_modules' => []], $odoo['features']['orders']);
         $this->assertSame(['failed', 5, true, ['created' => 3, 'updated' => 1]], [$odoo['catalog']['status'], $odoo['catalog']['consecutive_failures'], $odoo['catalog']['failing'], $odoo['catalog']['counts']]);
         $this->assertCount(1, $odoo['catalog']['errors']);
@@ -362,6 +364,26 @@ class McpConnectorsTest extends TestCase
         $this->assertStringContainsString('admin panel', $odoo['api_key_location']);
         $this->assertSame('odoo_credentials', $get()['requirements'][0]['key']);
         $this->assertNotContains('api_key', $get()['setting_keys']);
+        // The requirement says the real state, never «Not configured yet» once it is saved.
+        $this->assertSame([true, __('odoo.requirement_credentials_met')], [$get()['requirements'][0]['met'], $get()['requirements'][0]['message']]);
+        $this->assertSame(['ok', null, null], [$odoo['test']['status'], $odoo['test']['reason'], $odoo['test']['message']]);
+
+        // A failed «Probar conexión»: never «connected», with the reason and the last good test.
+        app(ConnectorOperations::class)->activate($this->admin, 'odoo');
+        $this->assertSame('connected', $get()['status']);
+        OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->update([
+            'last_status' => 'failed', 'last_success_at' => '2026-11-30 10:00:00',
+            'last_errors' => json_encode([['reason' => 'invalid_credentials', 'detail' => 'Access Denied']]),
+        ]);
+        $failing = $get();
+        $this->assertSame(['failing', __('connectors.status_failing')], [$failing['status'], $failing['status_label']]);
+        $this->assertSame([true, __('odoo.requirement_credentials_failing')], [$failing['requirements'][0]['met'], $failing['requirements'][0]['message']]);
+        $this->assertFalse($failing['odoo_status']['connected']);
+        $this->assertSame(['failed', 'invalid_credentials', __('odoo.error_invalid_credentials')], [$failing['odoo_status']['test']['status'], $failing['odoo_status']['test']['reason'], $failing['odoo_status']['test']['message']]);
+        $this->assertStringStartsWith('2026-11-30T10:00:00', $failing['odoo_status']['test']['last_success_at']);
+        $this->assertSame('failing', $this->rpcData($this->rpc('connectors_list'))['data'][0]['status']);
+        OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->update(['last_status' => null]);
+        $this->assertSame(['connected', __('odoo.requirement_credentials_untested')], [$get()['status'], $get()['requirements'][0]['message']]);
 
         $bodies = [
             $this->rpc('connectors_get', ['connector' => 'odoo'])->getContent(),

@@ -62,6 +62,7 @@
                 <div>
                     <label for="odoo-product-filter" class="{{ $label }}">{{ __('odoo.field_product_filter') }}</label>
                     {!! $select('product_filter', \App\Connectors\Odoo\OdooConnector::PRODUCT_FILTERS) !!}
+                    <p class="{{ $help }}" data-odoo-filter-help>{{ __('odoo.field_product_filter_help') }}</p>
                 </div>
                 @php
                     $filter = (string) old('product_filter', $settings['product_filter'] ?? '');

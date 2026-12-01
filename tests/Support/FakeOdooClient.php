@@ -19,10 +19,12 @@ use App\Contracts\Connectors\OdooClient;
  * `active_test` is false, `qty_available` computed from `stock.quant` (optionally per warehouse: context key
  * `warehouse` before 17, `warehouse_id` since), `lst_price` = template `list_price` + the variant's `price_extra`.
  * Domains support the operators the connector uses (= != > >= < <= in, not in, like, ilike, =ilike, child_of) and the
- * `& | !` prefixes.
+ * `& | !` prefixes. Translatable values follow the context `lang` like Odoo: the source value (en_US) without it, the
+ * translation set with translate() with it, and a `lang` that is not an active `res.lang` (en_US always passes) fails
+ * the whole call with «Invalid language code». Active languages: es_PY.
  *
- * Tests change it with withVersion(), withModules(), failWith(), touch(), archive() and stamp(); they read what the
- * site did with records(), calls() and created().
+ * Tests change it with withVersion(), withModules(), failWith(), touch(), archive(), stamp() and translate(); they read
+ * what the site did with records(), calls() and created().
  *
  * Bind it with `$this->app->instance(OdooClient::class, $fake = new FakeOdooClient)`.
  */
@@ -50,6 +52,9 @@ class FakeOdooClient implements OdooClient
     private array $failures = [];
 
     private string $clock = '2026-11-30 12:00:00';
+
+    /** @var array<string, array<int, array<string, array<string, string>>>> model => id => field => lang => value */
+    private array $translations = [];
 
     public function __construct()
     {
@@ -109,6 +114,14 @@ class FakeOdooClient implements OdooClient
         $this->db[$model][$id]['write_date'] = $writeDate;
     }
 
+    /** The value of a translatable field in $lang, as a translation of it entered in Odoo. */
+    public function translate(string $model, int $id, string $field, string $lang, string $value): self
+    {
+        $this->translations[$model][$id][$field][$lang] = $value;
+
+        return $this;
+    }
+
     /** Deletes a record (as `unlink` in Odoo would): it disappears even with `active_test` false. */
     public function forget(string $model, int $id): void
     {
@@ -161,6 +174,7 @@ class FakeOdooClient implements OdooClient
     public function searchRead(string $model, array $domain, array $fields, int $limit = 80, int $offset = 0, ?string $order = null, array $context = []): array
     {
         $this->record('search_read', $model, compact('domain', 'fields', 'limit', 'offset', 'order', 'context'));
+        $this->assertLang($context);
         $records = $this->search($model, $domain, $context);
         $records = $this->sort($records, $order ?? 'id asc');
 
@@ -170,6 +184,7 @@ class FakeOdooClient implements OdooClient
     public function read(string $model, array $ids, array $fields, array $context = []): array
     {
         $this->record('read', $model, compact('ids', 'fields', 'context'));
+        $this->assertLang($context);
         $this->assertModel($model);
         $result = [];
         foreach ($ids as $id) {
@@ -184,6 +199,7 @@ class FakeOdooClient implements OdooClient
     public function searchCount(string $model, array $domain, array $context = []): int
     {
         $this->record('search_count', $model, compact('domain', 'context'));
+        $this->assertLang($context);
 
         return count($this->search($model, $domain, $context));
     }
@@ -203,6 +219,7 @@ class FakeOdooClient implements OdooClient
     public function create(string $model, array $values, array $context = []): int
     {
         $this->record('create', $model, compact('values', 'context'));
+        $this->assertLang($context);
         $this->assertModel($model);
         $id = $this->nextId($model);
         $record = ['id' => $id, 'active' => true, 'create_date' => $this->tick(), 'write_date' => $this->clock, '_created_by_site' => true] + $values;
@@ -223,6 +240,10 @@ class FakeOdooClient implements OdooClient
         }
         if ($model === 'crm.lead') {
             $record += ['type' => 'opportunity', 'stage_id' => 1];
+        }
+        if (in_array($model, ['crm.lead', 'sale.order'], true) && ! array_key_exists('user_id', $values)) {
+            // Like Odoo: without an explicit salesperson the creator (the integration user) becomes it.
+            $record['user_id'] = self::UID;
         }
         $this->db[$model][$id] = $record;
 
@@ -260,6 +281,38 @@ class FakeOdooClient implements OdooClient
                 throw new OdooException($failure['reason'], $failure['detail']);
             }
         }
+    }
+
+    /**
+     * Odoo refuses a context language that is not active (a ValidationError, 422 on JSON-2), except its source en_US.
+     *
+     * @param  array<string, mixed>  $context
+     */
+    private function assertLang(array $context): void
+    {
+        $lang = $context['lang'] ?? null;
+        if ($lang === null || $lang === false || $lang === 'en_US') {
+            return;
+        }
+        foreach ($this->db['res.lang'] ?? [] as $language) {
+            if ($language['code'] === $lang && $language['active']) {
+                return;
+            }
+        }
+
+        throw new OdooException(OdooErrorReason::Rejected, 'Invalid language code: '.(is_scalar($lang) ? (string) $lang : '?'));
+    }
+
+    /**
+     * The translation of $field in the context language, or null (the source value is used).
+     *
+     * @param  array<string, mixed>  $context
+     */
+    private function translated(string $model, int $id, string $field, array $context): ?string
+    {
+        $lang = $context['lang'] ?? null;
+
+        return is_string($lang) ? ($this->translations[$model][$id][$field][$lang] ?? null) : null;
     }
 
     private function assertModel(string $model): void
@@ -398,7 +451,10 @@ class FakeOdooClient implements OdooClient
                 return (float) $template['list_price'] + (float) $record['price_extra'];
             }
             if ($field === 'product_tmpl_id') {
-                return [$template['id'], $template['name']];
+                return [$template['id'], $this->translated('product.template', $template['id'], 'name', $context) ?? $template['name']];
+            }
+            if ($field === 'name') {
+                return $this->translated('product.template', $template['id'], 'name', $context) ?? $record['name'];
             }
             if (! array_key_exists($field, $record) && array_key_exists($field, $template)) {
                 return $template[$field];
@@ -419,10 +475,10 @@ class FakeOdooClient implements OdooClient
         $value = $record[$field] ?? false;
         $relation = self::MANY2ONE[$model][$field] ?? null;
         if ($relation !== null && is_int($value)) {
-            return [$value, (string) ($this->db[$relation][$value]['display_name'] ?? $this->db[$relation][$value]['name'] ?? '')];
+            return [$value, $this->translated($relation, $value, 'name', $context) ?? (string) ($this->db[$relation][$value]['display_name'] ?? $this->db[$relation][$value]['name'] ?? '')];
         }
 
-        return $value;
+        return $this->translated($model, (int) $record['id'], $field, $context) ?? $value;
     }
 
     /** The warehouse of a stock read: Odoo 16 reads the context key `warehouse`, 17 and later `warehouse_id`. */
@@ -509,6 +565,7 @@ class FakeOdooClient implements OdooClient
         'res.company' => ['name' => 'char', 'currency_id' => 'many2one'],
         'res.currency' => ['name' => 'char', 'symbol' => 'char', 'decimal_places' => 'integer'],
         'res.country' => ['name' => 'char', 'code' => 'char'],
+        'res.lang' => ['name' => 'char', 'code' => 'char', 'active' => 'boolean'],
         'ir.module.module' => ['name' => 'char', 'state' => 'selection'],
         'product.category' => ['name' => 'char', 'complete_name' => 'char', 'parent_id' => 'many2one'],
         'product.tag' => ['name' => 'char'],
@@ -576,6 +633,8 @@ class FakeOdooClient implements OdooClient
         $this->db['res.currency'] = [1 => ['id' => 1, 'name' => 'PYG', 'symbol' => '₲', 'decimal_places' => 0], 2 => ['id' => 2, 'name' => 'USD', 'symbol' => '$', 'decimal_places' => 2]];
         $this->db['res.company'] = [1 => ['id' => 1, 'name' => 'Tienda Guaraní S.A.', 'currency_id' => 1]];
         $this->db['res.country'] = [185 => ['id' => 185, 'name' => 'Paraguay', 'code' => 'PY']];
+        // Like a fresh Odoo set up in Spanish (Paraguay): the source language en_US is not active.
+        $this->db['res.lang'] = [1 => ['id' => 1, 'name' => 'English (US)', 'code' => 'en_US', 'active' => false], 80 => ['id' => 80, 'name' => 'Spanish (PY) / Español (PY)', 'code' => 'es_PY', 'active' => true]];
         $this->installModules();
 
         $this->db['product.category'] = [

@@ -25,7 +25,9 @@ return [
     'retry' => 'Retry',
     'retry_help' => 'Puts it back in the queue; it is sent within the next minute.',
     'retry_queued' => 'Done: the order is sent to Odoo again within the next minute.',
-    'retry_not_failed' => 'This order has no failed sending to Odoo.',
+    'retry_not_failed' => 'This order has nothing to retry in Odoo.',
+    'retry_now' => 'Retry now',
+    'retry_now_help' => 'If Odoo answers again, skip the wait: it is sent within the next minute.',
 
     // Why a sending failed (error_reason: OdooErrorReason values and OdooOutbox::ERROR_*).
     'error_not_configured' => 'The connection with Odoo is not configured yet.',

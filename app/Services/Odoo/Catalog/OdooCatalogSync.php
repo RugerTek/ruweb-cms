@@ -6,6 +6,7 @@ use App\Connectors\ConnectorRegistry;
 use App\Connectors\Odoo\OdooConnector;
 use App\Connectors\Odoo\OdooErrorReason;
 use App\Connectors\Odoo\OdooException;
+use App\Connectors\Odoo\OdooLanguage;
 use App\Contracts\Connectors\OdooClient;
 use App\Models\OdooSyncCursor;
 use App\Models\User;
@@ -41,9 +42,12 @@ use Throwable;
  * tells the panel when to say Odoo does not answer). A company or pricelist currency other than `cms.shop.currency`
  * stops the run: no price is imported in another currency.
  *
+ * Names, descriptions and attribute values are read in the site's base language (OdooLanguage: `lang` in the context
+ * of every catalog read); without one Odoo answers them in its source language, English.
+ *
  * The `templates` row is also the summary of the last run: status, counts and errors.
  *
- * @phpstan-type CatalogContext array{owner: string, publish: bool, stock: bool, website_sale: bool, warehouse: int|null, filter: list<mixed>, template_fields: list<string>, variant_fields: list<string>, fixed_prices: array{template: array<int, float>, variant: array<int, float>}}
+ * @phpstan-type CatalogContext array{owner: string, publish: bool, stock: bool, website_sale: bool, warehouse: int|null, lang: string|null, filter: list<mixed>, template_fields: list<string>, variant_fields: list<string>, fixed_prices: array{template: array<int, float>, variant: array<int, float>}}
  */
 final class OdooCatalogSync
 {
@@ -72,6 +76,9 @@ final class OdooCatalogSync
     private bool $worked = false;
 
     private float $deadline = 0.0;
+
+    /** @var array<string, mixed> context of the catalog reads of this run: archived records included, in the site's language */
+    private array $read = ['active_test' => false];
 
     public function __construct(
         private readonly OdooClient $client,
@@ -158,12 +165,13 @@ final class OdooCatalogSync
 
         try {
             $context = $this->context();
+            $this->read = ['active_test' => false] + OdooLanguage::context($context['lang']);
             $status = $this->stream(OdooSyncCursor::STREAM_TEMPLATES, OdooProductMapper::TEMPLATE, $context['template_fields'], fn (array $batch) => $this->applyTemplates($batch, $context));
             if ($status === OdooSyncCursor::STATUS_OK) {
                 $status = $this->stream(OdooSyncCursor::STREAM_VARIANTS, OdooProductMapper::VARIANT, ['product_tmpl_id', 'write_date'], function (array $batch) use ($context) {
                     $ids = array_values(array_diff(array_unique(array_map(fn (array $variant) => (int) $variant['product_tmpl_id'][0], $batch)), array_keys($this->processed)));
                     if ($ids !== []) {
-                        $this->applyTemplates($this->client->read(OdooProductMapper::TEMPLATE, $ids, $context['template_fields'], ['active_test' => false]), $context);
+                        $this->applyTemplates($this->client->read(OdooProductMapper::TEMPLATE, $ids, $context['template_fields'], $this->read), $context);
                     }
                 });
             }
@@ -216,15 +224,16 @@ final class OdooCatalogSync
     }
 
     /**
-     * Context of the stock reads: the chosen warehouse, archived records included. Odoo 16 reads the warehouse from
-     * `warehouse`, later versions from `warehouse_id`; each ignores the other key, so both are sent.
+     * Context of the variant and stock reads: the chosen warehouse, archived records included, in the site's language.
+     * Odoo 16 reads the warehouse from `warehouse`, later versions from `warehouse_id`; each ignores the other key, so
+     * both are sent.
      *
      * @param  CatalogContext  $context
      * @return array<string, mixed>
      */
     public static function stockContext(array $context): array
     {
-        return ['active_test' => false] + ($context['warehouse'] !== null ? ['warehouse' => $context['warehouse'], 'warehouse_id' => $context['warehouse']] : []);
+        return ['active_test' => false] + OdooLanguage::context($context['lang'] ?? null) + ($context['warehouse'] !== null ? ['warehouse' => $context['warehouse'], 'warehouse_id' => $context['warehouse']] : []);
     }
 
     /**
@@ -275,6 +284,7 @@ final class OdooCatalogSync
         $warehouse = (int) ($settings['warehouse_id'] ?? 0);
 
         return [
+            'lang' => $this->language(),
             'owner' => in_array($settings['product_owner'] ?? null, OdooConnector::PRODUCT_OWNERS, true) ? $settings['product_owner'] : 'keep_manual',
             'publish' => filter_var($settings['publish_on_import'] ?? false, FILTER_VALIDATE_BOOLEAN),
             'stock' => $stock,
@@ -285,6 +295,28 @@ final class OdooCatalogSync
             'variant_fields' => $variantFields,
             'fixed_prices' => ($settings['price_source'] ?? 'list_price') === 'pricelist' ? $this->fixedPrices((int) ($settings['pricelist_id'] ?? 0)) : ['template' => [], 'variant' => []],
         ];
+    }
+
+    /**
+     * The Odoo language of the site found by the last «Probar conexión», if it is still active: Odoo fails every call
+     * that names an inactive language, so a language turned off since then reads in the source language instead.
+     */
+    private function language(): ?string
+    {
+        $lang = OdooLanguage::forSite();
+        if ($lang === null || $lang === OdooLanguage::SOURCE) {
+            return $lang;
+        }
+
+        try {
+            return $this->client->searchCount('res.lang', [['code', '=', $lang]]) > 0 ? $lang : null;
+        } catch (OdooException $exception) {
+            if ($exception->reason->retryable()) {
+                throw $exception;
+            }
+
+            return null;
+        }
     }
 
     /** True when the call works; false when the app is not installed or the user cannot read it. */
@@ -377,7 +409,7 @@ final class OdooCatalogSync
             }
             if ($second !== null) {
                 $from = $cursor->cursor_write_date === $second ? (int) $cursor->cursor_id : 0;
-                $batch = $this->client->searchRead($model, self::inSecond($second, $from), $fields, $size, 0, 'id asc', ['active_test' => false]);
+                $batch = $this->client->searchRead($model, self::inSecond($second, $from), $fields, $size, 0, 'id asc', $this->read);
                 if ($batch !== []) {
                     $this->advance($cursor, $stream, $handle, $batch, $second, (int) end($batch)['id']);
                 } elseif ($from === 0) {
@@ -389,7 +421,7 @@ final class OdooCatalogSync
                 continue;
             }
 
-            $batch = $this->client->searchRead($model, $this->after($cursor), $fields, $size, 0, self::ORDER, ['active_test' => false]);
+            $batch = $this->client->searchRead($model, $this->after($cursor), $fields, $size, 0, self::ORDER, $this->read);
             if ($batch === []) {
                 return $this->streamDone($cursor);
             }
@@ -494,7 +526,7 @@ final class OdooCatalogSync
         $valueIds = array_values(array_unique(array_merge([], ...array_map(fn (array $variant) => array_map('intval', (array) ($variant['product_template_attribute_value_ids'] ?: [])), $variants))));
         $values = [];
         if ($valueIds !== []) {
-            foreach ($this->client->read(OdooProductMapper::ATTRIBUTE_VALUE, $valueIds, ['name', 'attribute_id']) as $value) {
+            foreach ($this->client->read(OdooProductMapper::ATTRIBUTE_VALUE, $valueIds, ['name', 'attribute_id'], OdooLanguage::context($context['lang'])) as $value) {
                 $values[(int) $value['id']] = $value;
             }
         }

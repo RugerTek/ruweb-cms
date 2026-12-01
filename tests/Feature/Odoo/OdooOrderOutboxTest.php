@@ -318,6 +318,7 @@ class OdooOrderOutboxTest extends TestCase
 
         $sale = $this->odoo->created('sale.order')[0];
         $this->assertSame(['sale', 2], [$sale['state'], $sale['team_id']]);
+        $this->assertFalse($sale['user_id'], 'no salesperson: never the integration user, nor a customer\'s one');
         $this->assertCount(1, $this->odoo->calls('action_confirm'));
     }
 
@@ -384,6 +385,47 @@ class OdooOrderOutboxTest extends TestCase
         // Retrying something that is not failed changes nothing.
         $this->actingAs($admin)->post(route('admin.orders.odoo-retry', $sent))->assertSessionHas('error', __('odoo_outbox.retry_not_failed'));
         $this->assertSame(OdooOutboxEntry::STATUS_SENT, app(OdooOutbox::class)->forOrder($sent)->status);
+    }
+
+    public function test_retry_now_brings_a_waiting_order_forward_without_adding_an_attempt(): void
+    {
+        $this->registerRetryRoute();
+        $admin = User::factory()->create(['role' => 'admin']);
+        $editor = User::factory()->create(['role' => 'editor']);
+        $this->connect();
+        $order = CheckoutFixtures::order([[$this->termo, 1]]);
+        OrderPlaced::dispatch($order);
+        $this->odoo->failWith(OdooErrorReason::Unreachable);
+        $this->freezeSecond();
+        app(OdooOutbox::class)->run();
+        $entry = app(OdooOutbox::class)->forOrder($order);
+        $this->assertSame([OdooOutboxEntry::STATUS_PENDING, 1], [$entry->status, $entry->attempts]);
+        $this->assertTrue($entry->next_attempt_at->isFuture());
+
+        $this->actingAs($editor)->get(route('admin.orders.show', $order))->assertOk()
+            ->assertSee('data-odoo-status="pending"', false)->assertDontSee(__('odoo_outbox.retry_now'));
+        $this->actingAs($editor)->post(route('admin.orders.odoo-retry', $order))->assertForbidden();
+        $this->actingAs($admin)->get(route('admin.orders.show', $order))->assertOk()
+            ->assertSee('data-odoo-retry="now"', false)->assertSee(__('odoo_outbox.retry_now'));
+
+        $this->actingAs($admin)->post(route('admin.orders.odoo-retry', $order))
+            ->assertRedirect(route('admin.orders.show', $order))->assertSessionHas('success', __('odoo_outbox.retry_queued'));
+        $entry->refresh();
+        $this->assertSame([OdooOutboxEntry::STATUS_PENDING, 1, 'unreachable'], [$entry->status, $entry->attempts, $entry->error_reason], 'no attempt added nor reset');
+        $this->assertFalse($entry->next_attempt_at->isFuture());
+        $this->actingAs($admin)->get(route('admin.orders.show', $order))->assertDontSee('data-odoo-retry=', false)
+            ->assertSee(__('odoo_outbox.next_attempt_soon'));
+        // Already due: nothing to bring forward.
+        $this->actingAs($admin)->post(route('admin.orders.odoo-retry', $order))->assertSessionHas('error', __('odoo_outbox.retry_not_failed'));
+
+        // Same operation through MCP odoo_retry, then the scheduler sends it without waiting the minute.
+        $entry->forceFill(['next_attempt_at' => now()->addMinutes(5)])->save();
+        $this->withToken(McpApiKey::issue($admin, 'Odoo', 'full', null));
+        $data = json_decode((string) $this->postJson('/mcp/rpc', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'odoo_retry', 'arguments' => ['order_id' => $order->id]]])->assertOk()->json('result.content.0.text'), true)['data'];
+        $this->assertSame([1, null], [$data['queued'], $data['message']]);
+        $this->assertSame(['sent' => 1, 'retrying' => 0, 'failed' => 0], app(OdooOutbox::class)->run());
+        $this->assertSame([OdooOutboxEntry::STATUS_SENT, 2], [$entry->refresh()->status, $entry->attempts]);
     }
 
     public function test_mcp_retries_one_order_or_every_failed_sending(): void

@@ -344,6 +344,7 @@ class OdooTransportsTest extends TestCase
         }
         $this->assertSame([], $probe->deniedFeatures($fake, $capabilities));
         $this->assertSame([], $probe->warnings($fake, $capabilities));
+        $this->assertSame(['es_PY'], $probe->languages($fake), 'only the active languages');
         $choices = $probe->choices($fake, $capabilities);
         $this->assertSame('All / Indumentaria', $choices['categories'][4]);
         $this->assertNotEmpty($choices['warehouses']);

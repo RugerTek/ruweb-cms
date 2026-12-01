@@ -78,6 +78,8 @@ class OdooLeadOutboxTest extends TestCase
         $this->assertSame(['Ana Pérez', 'ana@example.com', '0981 555 444', 2, 1], [$lead['contact_name'], $lead['email_from'], $lead['phone'], $lead['team_id'], $lead['medium_id']]);
         $sent = array_values(array_filter($this->odoo->calls('create'), fn (array $call) => $call['model'] === 'crm.lead'))[0]['args']['values'];
         $this->assertArrayNotHasKey('type', $sent, 'Odoo decides lead or opportunity');
+        $this->assertFalse($sent['user_id'], 'no salesperson: never the integration user');
+        $this->assertSame([false, 2], [$lead['user_id'], $lead['team_id']], 'the chosen team stays');
         $this->assertArrayNotHasKey('partner_id', $lead, 'no partner is created for a lead');
         $this->assertStringContainsString('Necesito 20 termos grabados con el logo &lt;b&gt;de la empresa&lt;/b&gt;.', $lead['description']);
         $this->assertStringContainsString('Enviado desde: '.$this->page->url(), $lead['description']);

@@ -33,6 +33,7 @@ Bancard in Admin > Payments and shipping), never duplicated on the card.
   | `needs_action` | A requirement is unmet (for Meta: the product catalog is off), even if the connector is active; the chip reads "Paused" for an active connector | What is missing and, when the administrator can fix it, the button that does (for Meta: turn on the product catalog, through `ShopModuleOperations::setMode()`, see [../shop/catalog.md](../shop/catalog.md)) |
   | `connected` | Active and every requirement met | Included and skipped counts of the last generated file, last download by the platform (for Meta, "never downloaded" until Meta fetches it) |
   | `needs_reconnect` | A remote connection (`App\Contracts\Connectors\RemoteConnector`; today Meta v2) was rejected by the platform: Meta revoked the token or the client removed the catalog | What happened and a direct "Connect again" button ([Revocation](#revocation-and-needs_reconnect)) |
+  | `failing` | Active, but the last check of its connection failed (`App\Contracts\Connectors\CheckedConnector`; today Odoo's «Probar conexión») | The reason and when the last successful check was ([odoo.md](odoo.md)) |
 
 - `/admin/connectors/{key}` is the detail: status and last downloads, the feed URL with Copy and Regenerate, the
   setup guide, the default values form, a preview of the first items with the full list of skipped items (with

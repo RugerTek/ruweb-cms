@@ -7,7 +7,7 @@ use App\Contracts\Connectors\OdooClient;
 /**
  * "Test connection" (plans: diseno-odoo.md §2.4): version, who the API key belongs to, which Odoo apps are installed,
  * whether the user can read what each feature needs, warnings the owner should know before turning a feature on
- * (a company currency other than the shop's), and the lists the feature settings offer (categories, warehouses,
+ * (a company currency other than the shop's), the active languages (the catalog is read in the site's), and the lists the feature settings offer (categories, warehouses,
  * pricelists, sales teams, service products for shipping). Works with any OdooClient, so the tests run it on
  * Tests\Support\FakeOdooClient.
  */
@@ -65,6 +65,29 @@ final class OdooCapabilityProbe
         }
 
         return $this->sorted($modules);
+    }
+
+    /**
+     * Codes of the active languages (`res.lang`), to read the catalog in the site's language (OdooLanguage). Every
+     * user can read them; an Odoo that does not answer them leaves the list empty (names come in the source language).
+     *
+     * @return list<string>
+     */
+    public function languages(OdooClient $client): array
+    {
+        try {
+            $rows = $client->searchRead('res.lang', [['active', '=', true]], ['code'], 0, 0, 'id asc');
+        } catch (OdooException $exception) {
+            if ($exception->reason->retryable()) {
+                throw $exception;
+            }
+
+            return [];
+        }
+        $codes = array_values(array_unique(array_filter(array_map(fn (array $row) => is_string($row['code'] ?? null) ? $row['code'] : '', $rows))));
+        sort($codes);
+
+        return $codes;
     }
 
     /**

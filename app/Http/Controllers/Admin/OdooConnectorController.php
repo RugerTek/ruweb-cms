@@ -7,6 +7,7 @@ use App\Connectors\Odoo\OdooCapabilities;
 use App\Connectors\Odoo\OdooConnector;
 use App\Connectors\Odoo\OdooErrorReason;
 use App\Connectors\Odoo\OdooFeature;
+use App\Connectors\Odoo\OdooLanguage;
 use App\Connectors\Odoo\OdooTransport;
 use App\Exceptions\RevisionConflict;
 use App\Http\Controllers\Controller;
@@ -67,12 +68,14 @@ class OdooConnectorController extends Controller
                 'tested' => $row?->last_status !== null,
                 'ok' => $row?->last_status === OdooSyncCursor::STATUS_OK && $capabilities !== null,
                 'at' => $row?->last_finished_at,
+                'last_success_at' => $row?->last_success_at,
                 'reason' => $reason,
                 'detail' => is_array($lastError) ? (string) ($lastError['detail'] ?? '') : '',
                 'capabilities' => $capabilities,
                 'denied' => (array) ($row?->state_json['denied'] ?? []),
                 'warnings' => (array) ($row?->state_json['warnings'] ?? []),
                 'fallback' => (bool) ($row?->state_json['fallback'] ?? false),
+                'lang' => OdooLanguage::forSite(),
             ],
             'choices' => $this->connection->choices(),
             'siteForms' => array_keys((array) config('cms.forms', [])),

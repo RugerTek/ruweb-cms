@@ -69,6 +69,10 @@ final class OdooOrderSender
         if ((int) ($settings['orders_team_id'] ?? 0) > 0) {
             $values['team_id'] = (int) $settings['orders_team_id'];
         }
+        // No salesperson: by default Odoo puts the customer's salesperson or, without one, the creator (the
+        // integration user); with a "own documents only" integration user a customer with another salesperson even
+        // makes the order lines fail with an access error (verified on Odoo 19). The seller assigns it in Odoo.
+        $values['user_id'] = false;
 
         $id = $client->create(self::MODEL, $values);
         if ($confirm) {

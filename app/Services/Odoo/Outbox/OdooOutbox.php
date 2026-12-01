@@ -178,15 +178,29 @@ final class OdooOutbox
         return 'sent';
     }
 
-    /** "Retry": a failed row goes back to the queue with a fresh count of attempts. False if it was not failed. */
+    /**
+     * "Retry": a failed row goes back to the queue with a fresh count of attempts; a pending row waiting for a later
+     * attempt ("Retry now", Odoo is back) is due at once, keeping its attempts. False when there is nothing to retry
+     * (sent, sending, or already due).
+     */
     public function retry(OdooOutboxEntry $entry): bool
     {
-        return OdooOutboxEntry::query()->whereKey($entry->getKey())->where('status', OdooOutboxEntry::STATUS_FAILED)->update([
+        $failed = OdooOutboxEntry::query()->whereKey($entry->getKey())->where('status', OdooOutboxEntry::STATUS_FAILED)->update([
             'status' => OdooOutboxEntry::STATUS_PENDING,
             'attempts' => 0,
             'next_attempt_at' => null,
             'updated_at' => now(),
         ]) === 1;
+
+        return $failed || OdooOutboxEntry::query()->whereKey($entry->getKey())->where('status', OdooOutboxEntry::STATUS_PENDING)
+            ->where('next_attempt_at', '>', now())
+            ->update(['next_attempt_at' => now(), 'updated_at' => now()]) === 1;
+    }
+
+    /** Whether "Retry now" applies: pending and waiting for an attempt later than now. */
+    public static function waiting(OdooOutboxEntry $entry): bool
+    {
+        return $entry->status === OdooOutboxEntry::STATUS_PENDING && $entry->next_attempt_at !== null && $entry->next_attempt_at->isFuture();
     }
 
     /** "Retry errors" of the card: every failed row back to the queue. Returns how many. */

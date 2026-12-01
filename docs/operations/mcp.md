@@ -209,7 +209,8 @@ through `App\Services\Connectors\ConnectorOperations`, the operation the panel u
   credentials ([mcp-surface.md](mcp-surface.md)). The administrator copies the URL from the panel
   (`/admin/connectors/{key}`); responses only say where (`feed_url_location`).
 - `connectors_list` and `connectors_get` return `status` (`available`, `needs_action`, `connected`,
-  `needs_reconnect`: Meta rejected the «Connect with Facebook» connection and an administrator must connect again), the
+  `needs_reconnect`: Meta rejected the «Connect with Facebook» connection and an administrator must connect again,
+  `failing`: active but the last connection test failed, the reason in `odoo_status.test`), the
   requirements (an unmet `shop_catalog` one carries `resolution`: `settings_update` on `shop_mode` with
   `catalog`), effective `settings`, `defaults`, `setting_keys`, the last feed totals (`last_item_count`,
   `last_skipped_count`), `last_meta_fetched_at`, the last fetch by any client and `revision`.
@@ -243,8 +244,8 @@ through `App\Services\Connectors\ConnectorOperations`, the operation the panel u
   the snippet pasted from Amiba (only the handle is kept; anything else is `-32602`). The test against Amiba's API runs
   only in the panel.
 - `odoo` ([odoo.md](odoo.md#mcp)) has an `odoo_status` block in `connectors_list` and `connectors_get`: `enabled`,
-  `connected`, `tested_at`, `version`, `transport`, `modules`, `features` (per feature `enabled`, `available`,
-  `missing_modules`), `catalog` (`status`, `last_run_at`, `last_success_at`, `requested`, `progress`, `counts`,
+  `connected`, `tested_at`, `version`, `transport`, `modules`, `language` (Odoo code the catalog is read in, or null),
+  `features` (per feature `enabled`, `available`, `missing_modules`), `catalog` (`status`, `last_run_at`, `last_success_at`, `requested`, `progress`, `counts`,
   `errors`, `consecutive_failures`, `failing`), `queue` (`pending`, `failed`), `api_key_saved`, `api_key_expires_on`,
   `api_key_days_left`, `api_key_warning` and `api_key_location`. Read-only: nothing is asked to Odoo. **The API key is
   saved only in the panel and never appears in any response.** `connectors_update` changes the features and their

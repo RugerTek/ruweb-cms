@@ -5,14 +5,17 @@ namespace App\Services\Connectors\Odoo;
 use App\Connectors\ConnectorRegistry;
 use App\Connectors\Odoo\OdooCapabilities;
 use App\Connectors\Odoo\OdooConnector;
+use App\Connectors\Odoo\OdooErrorReason;
 use App\Connectors\Odoo\OdooFeature;
+use App\Connectors\Odoo\OdooLanguage;
 use App\Models\OdooSyncCursor;
 use App\Services\Odoo\Catalog\OdooCatalogSync;
 use App\Services\Odoo\Outbox\OdooOutbox;
 
 /**
  * One read-only picture of the Odoo connector for the card of the Connectors grid, the detail and the MCP tool
- * `odoo_status` (docs/operations/odoo.md): the last "Test connection" (version, transport, apps), each feature (switched
+ * `odoo_status` (docs/operations/odoo.md): the last "Test connection" (version, transport, apps; when it failed, the
+ * reason and when the last successful one was), each feature (switched
  * on, possible with the installed apps), the catalog run (the `templates` row of OdooCatalogSync: status, counts,
  * "Importing N of M", errors as texts, failures in a row), the outbox (OdooOutbox::counts()) and the days left on the API
  * key. Never calls Odoo and never contains the API key, the URL with credentials nor raw Odoo answers.
@@ -30,9 +33,11 @@ final class OdooStatus
      *     enabled: bool,
      *     connected: bool,
      *     tested_at: string|null,
+     *     test: array{status: 'ok'|'failed'|null, reason: string|null, message: string|null, last_success_at: string|null},
      *     version: string|null,
      *     transport: string|null,
      *     modules: list<string>,
+     *     language: string|null,
      *     features: array<string, array{enabled: bool, available: bool|null, missing_modules: list<string>}>,
      *     catalog: array{status: string|null, last_run_at: string|null, last_success_at: string|null, requested: bool, progress: array{done: int, total: int}|null, counts: array<string, int>, errors: list<string>, consecutive_failures: int, failing: bool},
      *     queue: array{pending: int, failed: int},
@@ -48,6 +53,8 @@ final class OdooStatus
         $connection = OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->first();
         $capabilities = OdooCapabilities::fromArray($connection?->state_json);
         $connected = $connection?->last_status === OdooSyncCursor::STATUS_OK && $capabilities !== null;
+        $failed = $connection?->last_status === OdooSyncCursor::STATUS_FAILED;
+        $reason = $failed ? (OdooErrorReason::tryFrom((string) ($connection->last_errors[0]['reason'] ?? '')) ?? OdooErrorReason::BadResponse) : null;
         $days = $this->connection->daysUntilExpiry();
         $expiresOn = (string) ($settings['api_key_expires_on'] ?? '');
 
@@ -64,9 +71,16 @@ final class OdooStatus
             'enabled' => (bool) $this->registry->record(OdooConnector::KEY)?->enabled,
             'connected' => $connected,
             'tested_at' => $connection?->last_finished_at?->toIso8601String(),
+            'test' => [
+                'status' => $failed ? 'failed' : ($connected ? 'ok' : null),
+                'reason' => $reason?->value,
+                'message' => $reason !== null ? __($reason->message()) : null,
+                'last_success_at' => $connection?->last_success_at?->toIso8601String(),
+            ],
             'version' => $capabilities?->server->version,
             'transport' => $capabilities?->transport->value,
             'modules' => $capabilities->installedModules ?? [],
+            'language' => $capabilities !== null ? OdooLanguage::forSite() : null,
             'features' => $features,
             'catalog' => $this->catalog(),
             'queue' => $this->outbox->counts(),

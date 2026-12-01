@@ -1,7 +1,8 @@
 {{--
     Odoo outbox state of one order (plans: diseno-odoo.md §4.2), included in admin/orders/show. Shown only once the
     order is in the queue (App\Services\Odoo\Outbox\OdooOutbox): sent (with its Odoo number and a link), waiting (with
-    the next attempt), or failed (with the sanitized reason and "Retry" for administrators). Never shows credentials
+    the next attempt and, for administrators, "Retry now" when Odoo is back), or failed (with the sanitized reason and
+    "Retry" for administrators). Both buttons are OdooConnectionOperations::retryOrder(), like MCP `odoo_retry`. Never shows credentials
     nor raw answers from Odoo: only the stored, cut error text.
 --}}
 @php
@@ -62,11 +63,12 @@
                 @if($odooEntry->attempts > 0)
                     <p class="text-xs text-gray-600">{{ __('odoo_outbox.attempts', ['count' => $odooEntry->attempts]) }}</p>
                 @endif
-                @if($odooEntry->status === \App\Models\OdooOutboxEntry::STATUS_FAILED && auth()->user()?->isAdmin() && \Illuminate\Support\Facades\Route::has('admin.orders.odoo-retry'))
-                    <form method="POST" action="{{ route('admin.orders.odoo-retry', $order) }}" class="pt-1">
+                @php($odooWaiting = \App\Services\Odoo\Outbox\OdooOutbox::waiting($odooEntry))
+                @if(($odooEntry->status === \App\Models\OdooOutboxEntry::STATUS_FAILED || $odooWaiting) && auth()->user()?->isAdmin() && \Illuminate\Support\Facades\Route::has('admin.orders.odoo-retry'))
+                    <form method="POST" action="{{ route('admin.orders.odoo-retry', $order) }}" class="pt-1" data-odoo-retry="{{ $odooWaiting ? 'now' : 'failed' }}">
                         @csrf
-                        <button type="submit" class="w-full inline-flex justify-center items-center px-3 py-2 bg-gray-800 border border-white/10 text-gray-300 text-sm rounded-md hover:bg-gray-700 transition-colors">{{ __('odoo_outbox.retry') }}</button>
-                        <p class="mt-1 text-xs text-gray-600">{{ __('odoo_outbox.retry_help') }}</p>
+                        <button type="submit" class="w-full inline-flex justify-center items-center px-3 py-2 bg-gray-800 border border-white/10 text-gray-300 text-sm rounded-md hover:bg-gray-700 transition-colors">{{ __($odooWaiting ? 'odoo_outbox.retry_now' : 'odoo_outbox.retry') }}</button>
+                        <p class="mt-1 text-xs text-gray-600">{{ __($odooWaiting ? 'odoo_outbox.retry_now_help' : 'odoo_outbox.retry_help') }}</p>
                     </form>
                 @endif
             @endif

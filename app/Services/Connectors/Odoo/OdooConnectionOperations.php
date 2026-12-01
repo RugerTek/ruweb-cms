@@ -10,9 +10,12 @@ use App\Connectors\Odoo\OdooConnector;
 use App\Connectors\Odoo\OdooCredentials;
 use App\Connectors\Odoo\OdooErrorReason;
 use App\Connectors\Odoo\OdooException;
+use App\Connectors\Odoo\OdooFeature;
+use App\Connectors\Odoo\OdooLanguage;
 use App\Connectors\Odoo\OdooTransport;
 use App\Connectors\Odoo\Transport\OdooHttpTransport;
 use App\Models\Connector;
+use App\Models\Locale;
 use App\Models\OdooSyncCursor;
 use App\Models\Order;
 use App\Models\User;
@@ -97,6 +100,7 @@ final class OdooConnectionOperations
             $before = $this->registry->settings(OdooConnector::KEY);
             $connector = $this->operations->updateSettings($actor, OdooConnector::KEY, $settings, $expectedRevision);
             $changed = array_intersect_key($before, array_flip(['url', 'database', 'login', 'transport'])) !== array_intersect_key($connector->settings_json ?? [], array_flip(['url', 'database', 'login', 'transport']));
+            $sameDatabase = array_intersect_key($before, array_flip(['url', 'database'])) === array_intersect_key($connector->settings_json ?? [], array_flip(['url', 'database']));
             if ($apiKey !== '') {
                 $connector->secrets = [OdooConnector::SECRET_API_KEY => $apiKey];
                 $connector->bound_origin = SiteUrl::origin();
@@ -104,7 +108,7 @@ final class OdooConnectionOperations
                 $changed = true;
             }
             if ($changed) {
-                $this->forgetTest();
+                $this->forgetTest(keepChoices: $sameDatabase);
             }
 
             return $connector;
@@ -284,8 +288,9 @@ final class OdooConnectionOperations
     }
 
     /**
-     * "Retry" on one order whose sending to Odoo failed: back to the queue with its attempts reset (the scheduler
-     * sends it within a minute; nothing calls Odoo here). False when the order has no failed sending.
+     * "Retry" on one order whose sending to Odoo failed: back to the queue with its attempts reset; "Retry now" on one
+     * waiting for its next attempt (Odoo is back): due at once, its attempts kept (OdooOutbox::retry()). The scheduler
+     * sends it within a minute; nothing calls Odoo here. False when the order has nothing to retry.
      *
      * @throws AuthorizationException when the actor is not an administrator
      */
@@ -310,7 +315,8 @@ final class OdooConnectionOperations
     }
 
     /**
-     * @return array<string, mixed> OdooCapabilities::toArray() plus `denied`, `warnings`, `choices`, `fallback`
+     * @return array<string, mixed> OdooCapabilities::toArray() plus `denied`, `warnings`, `choices`, `languages` (active
+     *                              Odoo codes), `lang` (the one for the site's base language, OdooLanguage) and `fallback`
      *
      * @throws OdooException
      */
@@ -331,19 +337,35 @@ final class OdooConnectionOperations
             $fallback = true;
         }
 
+        $languages = $this->probe->languages($client);
+        $lang = OdooLanguage::pick(Locale::baseCode(), $languages);
+        $warnings = $this->probe->warnings($client, $capabilities);
+        if ($lang === null && $capabilities->supports(OdooFeature::Catalog)) {
+            // The catalog would come in Odoo's source language (English): the owner activates the site's in Odoo.
+            $warnings['language'] = (string) (Locale::catalog()[Locale::baseCode()] ?? Locale::baseCode());
+        }
+
         return $capabilities->toArray() + [
             'denied' => $this->probe->deniedFeatures($client, $capabilities),
-            'warnings' => $this->probe->warnings($client, $capabilities),
+            'warnings' => $warnings,
             'choices' => $this->probe->choices($client, $capabilities),
+            'languages' => $languages,
+            'lang' => $lang,
             'fallback' => $fallback,
         ];
     }
 
-    /** Forget the last test: it described another Odoo, user or key. */
-    private function forgetTest(): void
+    /**
+     * Forget the last test: it described another Odoo, user or key. With $keepChoices (same address and database, only
+     * the user, key or transport changed) the lists of the feature selects stay, so a new key that fails the test
+     * does not empty them: they are ids of the same database. The next successful test replaces them.
+     */
+    private function forgetTest(bool $keepChoices = false): void
     {
+        $row = OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->first();
+        $choices = $keepChoices && is_array($row?->state_json['choices'] ?? null) ? $row->state_json['choices'] : null;
         OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->update([
-            'state_json' => null,
+            'state_json' => $choices === null ? null : json_encode(['choices' => $choices]),
             'last_status' => null,
             'last_errors' => null,
             'consecutive_failures' => 0,

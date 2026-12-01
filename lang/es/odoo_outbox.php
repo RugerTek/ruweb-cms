@@ -25,7 +25,9 @@ return [
     'retry' => 'Reintentar',
     'retry_help' => 'Lo vuelve a poner en la cola; se envía en el próximo minuto.',
     'retry_queued' => 'Listo: el pedido se vuelve a enviar a Odoo en el próximo minuto.',
-    'retry_not_failed' => 'Este pedido no tiene un envío a Odoo con error.',
+    'retry_not_failed' => 'Este pedido no tiene un envío a Odoo para reintentar.',
+    'retry_now' => 'Reintentar ahora',
+    'retry_now_help' => 'Si Odoo ya responde, no esperes al próximo intento: se envía en el próximo minuto.',
 
     // Why a sending failed (error_reason: OdooErrorReason values and OdooOutbox::ERROR_*).
     'error_not_configured' => 'Falta configurar la conexión con Odoo.',

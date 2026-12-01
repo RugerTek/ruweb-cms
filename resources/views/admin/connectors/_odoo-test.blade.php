@@ -33,6 +33,7 @@
             @if($test['at'])
                 <p class="text-xs text-red-200/70 mt-2">{{ __('odoo.test_at', ['date' => $test['at']->format('d/m/Y H:i')]) }}</p>
             @endif
+            <p class="text-xs text-red-200/70" data-odoo-last-success>{{ $test['last_success_at'] ? __('odoo.last_success', ['date' => $test['last_success_at']->format('d/m/Y H:i')]) : __('odoo.last_success_never') }}</p>
         </div>
     @else
         <div class="mt-4 space-y-3" data-odoo-test-result="ok">
@@ -40,6 +41,9 @@
                 <div><dt class="text-xs text-gray-500">{{ __('odoo.test_version') }}</dt><dd class="text-gray-200" data-odoo-version>{{ $capabilities->server->version }}</dd></div>
                 <div><dt class="text-xs text-gray-500">{{ __('odoo.test_transport') }}</dt><dd class="text-gray-200" data-odoo-transport>{{ __('odoo.transport_'.$capabilities->transport->value) }}</dd></div>
                 <div><dt class="text-xs text-gray-500">{{ __('odoo.test_user') }}</dt><dd class="text-gray-200">{{ $capabilities->identity->name !== '' ? $capabilities->identity->name : $capabilities->identity->login }}</dd></div>
+                @if($test['lang'])
+                    <div><dt class="text-xs text-gray-500">{{ __('odoo.test_language') }}</dt><dd class="text-gray-200" data-odoo-lang>{{ $test['lang'] }}</dd></div>
+                @endif
             </dl>
             @if($test['fallback'])
                 <p class="text-xs text-amber-200">{{ __('odoo.test_fallback_xmlrpc') }}</p>
@@ -73,7 +77,7 @@
                 @endforeach
             </ul>
             @foreach($test['warnings'] as $warning => $value)
-                <p class="text-xs text-amber-200" data-odoo-warning="{{ $warning }}">{{ __('odoo.warning_'.$warning, ['currency' => $value, 'shop_currency' => config('cms.shop.currency', 'PYG')]) }}</p>
+                <p class="text-xs text-amber-200" data-odoo-warning="{{ $warning }}">{{ __('odoo.warning_'.$warning, ['currency' => $value, 'shop_currency' => config('cms.shop.currency', 'PYG'), 'language' => $value]) }}</p>
             @endforeach
             @if($test['at'])
                 <p class="text-xs text-gray-500">{{ __('odoo.test_at', ['date' => $test['at']->format('d/m/Y H:i')]) }}</p>

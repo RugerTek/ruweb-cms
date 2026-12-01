@@ -19,6 +19,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
@@ -109,6 +110,7 @@ class OdooConnectionPanelTest extends TestCase
                     $model === 'ir.module.module' => self::xml(array_map(fn (string $name, int $id) => ['id' => $id, 'name' => $name], $modules, array_keys($modules))),
                     $model === 'res.users' => self::xml([['id' => 7, 'name' => 'Bot Ruweb', 'login' => 'web@tiendaguarani.com.py']]),
                     $model === 'res.company' => self::xml([['id' => 1, 'currency_id' => [1, 'PYG']]]),
+                    $model === 'res.lang' => self::xml([['id' => 80, 'code' => 'es_PY']]),
                     $model === 'product.category' => self::xml([['id' => 4, 'complete_name' => 'All / Indumentaria']]),
                     $model === 'stock.warehouse' => self::xml([['id' => 1, 'name' => 'Depósito Central']]),
                     $method === 'search_count' => self::xml(0),
@@ -212,6 +214,8 @@ class OdooConnectionPanelTest extends TestCase
         $this->assertSame('xmlrpc', $row->state_json['transport']);
         $this->assertSame(['product', 'sale', 'sale_management'], $row->state_json['modules']);
         $this->assertSame('All / Indumentaria', $row->state_json['choices']['categories'][4]);
+        $this->assertSame(['es_PY', 'es_PY'], [$row->state_json['languages'][0], $row->state_json['lang']], 'the catalog is read in the site language');
+        $this->assertArrayNotHasKey('language', $row->state_json['warnings']);
         $this->assertStringNotContainsString(self::KEY, json_encode($row->toArray()));
         $this->assertSame(['transport' => 'xmlrpc'], ['transport' => app(OdooConnectionOperations::class)->capabilities()?->transport->value]);
 
@@ -225,12 +229,27 @@ class OdooConnectionPanelTest extends TestCase
             ->assertSee(__('odoo.test_missing_app', ['feature' => __('odoo.feature_leads'), 'app' => __('odoo.module_crm')]))
             ->assertSee(__('odoo.test_without_stock'))
             ->assertSee('All / Indumentaria')
+            ->assertSee('data-odoo-lang', false)
+            ->assertSee(__('odoo.field_product_filter_help'))
             ->assertDontSee(self::KEY);
 
         // Changing the address forgets the test (it was about another Odoo).
         $this->saveConnection(['url' => 'https://otra.odoo.com', 'api_key' => '']);
         $this->assertNull(app(OdooConnectionOperations::class)->capabilities());
         $this->detail()->assertSee('data-odoo-test-result="never"', false);
+    }
+
+    public function test_an_odoo_without_the_sites_language_warns_that_products_come_in_english(): void
+    {
+        $this->saveConnection();
+        $this->fakeOdoo('18.0', override: fn (string $model) => $model === 'res.lang' ? self::xml([['id' => 30, 'code' => 'fr_FR']]) : null);
+
+        $this->runConnectionTest()->assertSessionHas('success', __('odoo.test_ok'));
+
+        $row = OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->firstOrFail();
+        $this->assertSame(['fr_FR'], $row->state_json['languages']);
+        $this->assertNull($row->state_json['lang']);
+        $this->detail()->assertSee('data-odoo-warning="language"', false)->assertDontSee('data-odoo-lang', false);
     }
 
     public function test_odoo_19_goes_over_json2_and_falls_back_to_xmlrpc(): void
@@ -293,6 +312,65 @@ class OdooConnectionPanelTest extends TestCase
         }
         // Saving the connection started the count again.
         $this->assertSame(count($cases), $row->consecutive_failures);
+    }
+
+    public function test_a_failed_test_is_never_shown_as_connected_and_keeps_what_was_chosen(): void
+    {
+        $this->saveConnection();
+        $this->fakeOdoo();
+        $this->runConnectionTest()->assertSessionHas('success', __('odoo.test_ok'));
+        $this->actingAs($this->admin)->post(route('admin.connectors.activate', ['connector' => 'odoo']))->assertSessionHasNoErrors();
+        $this->actingAs($this->admin)->put(route('admin.connectors.odoo.features'), [
+            'product_filter' => 'category', 'product_filter_category_id' => '4', 'product_owner' => 'keep_manual', 'price_source' => 'list_price',
+            'warehouse_id' => '1', 'sync_every_minutes' => '15', 'order_trigger' => 'placed_manual', 'lead_forms_all' => '1',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame(ConnectorStatus::Connected, app(ConnectorRegistry::class)->status('odoo'));
+        $lastGood = OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_CONNECTION)->value('last_success_at');
+
+        // «Guardar y probar» with a wrong key (only the key changes: same Odoo database).
+        $this->travel(5)->minutes();
+        $this->fakeOdoo(uid: false);
+        $this->saveConnection(['api_key' => 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', 'then_test' => '1']);
+        $this->assertSame(ConnectorStatus::Failing, app(ConnectorRegistry::class)->status('odoo'));
+        $this->assertSame([true, 'odoo.requirement_credentials_failing'], [app(OdooConnector::class)->requirements()[0]->met, app(OdooConnector::class)->requirements()[0]->message]);
+
+        $lastGoodText = __('odoo.last_success', ['date' => Carbon::parse($lastGood)->format('d/m/Y H:i')]);
+        $grid = $this->actingAs($this->admin)->get(route('admin.connectors.index'))->assertOk()
+            ->assertSee('data-status="failing"', false)
+            ->assertSee(__('connectors.status_failing'))
+            ->assertSee('data-odoo-card="test_failed" data-odoo-reason="invalid_credentials"', false)
+            ->assertSee(__('odoo.card_test_failed', ['reason' => __('odoo.error_invalid_credentials')]))
+            ->assertSee($lastGoodText)
+            ->assertDontSee('data-odoo-card="connected"', false)
+            ->getContent();
+        $this->assertStringNotContainsString('>'.__('connectors.status_connected').'<', preg_replace('/\s+/', '', $grid));
+        $html = $this->detail()->assertOk()
+            ->assertSee('data-status="failing"', false)
+            ->assertSee('data-odoo-card="test_failed"', false)
+            ->assertSee('data-odoo-test-result="failed"', false)
+            ->assertSee('data-odoo-last-success', false)
+            ->assertSee($lastGoodText)
+            // The lists of the last good test stay (same database): the selects are not emptied.
+            ->assertDontSee(__('odoo.choices_untested'))
+            ->assertSee('<option value="4" selected>All / Indumentaria</option>', false)
+            ->assertDontSee(self::KEY)
+            ->getContent();
+        $this->assertStringNotContainsString('a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', $html);
+
+        // Saving «Funciones» in that state keeps what was chosen, even with the selects not sent at all.
+        $this->actingAs($this->admin)->put(route('admin.connectors.odoo.features'), [
+            'product_filter' => 'category', 'product_owner' => 'keep_manual', 'price_source' => 'list_price',
+            'sync_every_minutes' => '15', 'order_trigger' => 'placed_manual', 'lead_forms_all' => '1',
+        ])->assertSessionHasNoErrors();
+        $settings = app(ConnectorRegistry::class)->settings('odoo');
+        $this->assertSame([4, 1], [$settings['product_filter_id'], $settings['warehouse_id']]);
+
+        // A good test brings it back.
+        $this->fakeOdoo();
+        $this->runConnectionTest()->assertSessionHas('success', __('odoo.test_ok'));
+        $this->assertSame(ConnectorStatus::Connected, app(ConnectorRegistry::class)->status('odoo'));
+        $this->actingAs($this->admin)->get(route('admin.connectors.index'))->assertSee('data-odoo-card="connected"', false)->assertDontSee('data-odoo-card="test_failed"', false);
+        $this->assertSame('odoo.requirement_credentials_met', app(OdooConnector::class)->requirements()[0]->message);
     }
 
     public function test_activate_features_and_odoo_decides_needs_a_confirmation(): void

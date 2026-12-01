@@ -9,9 +9,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 /**
- * "Retry" on an order whose sending to Odoo failed (resources/views/admin/orders/_odoo-status.blade.php, plans:
- * diseno-odoo.md §4.2). Administrators only (routes/odoo-outbox-admin.php): it puts the order back in the queue; the
- * scheduler sends it within a minute, nothing calls Odoo during this request. The same operation as MCP `odoo_retry`.
+ * "Retry" on an order whose sending to Odoo failed, or "Retry now" on one waiting for its next attempt
+ * (resources/views/admin/orders/_odoo-status.blade.php, plans: diseno-odoo.md §4.2). Administrators only
+ * (routes/odoo-outbox-admin.php): the order is due at once; the scheduler sends it within a minute, nothing calls Odoo
+ * during this request. The same operation as MCP `odoo_retry` (OdooConnectionOperations::retryOrder()).
  */
 class OdooOutboxController extends Controller
 {

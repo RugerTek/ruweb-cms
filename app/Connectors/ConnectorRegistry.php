@@ -3,6 +3,7 @@
 namespace App\Connectors;
 
 use App\Contracts\Catalog\CatalogSource;
+use App\Contracts\Connectors\CheckedConnector;
 use App\Contracts\Connectors\Connector as ConnectorContract;
 use App\Contracts\Connectors\FeedConnector;
 use App\Contracts\Connectors\RemoteConnector;
@@ -117,8 +118,8 @@ final class ConnectorRegistry
     }
 
     /**
-     * Unmet requirement → NeedsAction (even if active); a revoked remote connection → NeedsReconnect; active row →
-     * Connected; otherwise Available.
+     * Unmet requirement → NeedsAction (even if active); a revoked remote connection → NeedsReconnect; active row whose
+     * last connection check failed (CheckedConnector) → Failing; active row → Connected; otherwise Available.
      */
     public function status(string $key): ConnectorStatus
     {
@@ -129,8 +130,11 @@ final class ConnectorRegistry
         if ($connector instanceof RemoteConnector && $connector->needsReconnect()) {
             return ConnectorStatus::NeedsReconnect;
         }
+        if (! $this->record($key)?->enabled) {
+            return ConnectorStatus::Available;
+        }
 
-        return $this->record($key)?->enabled ? ConnectorStatus::Connected : ConnectorStatus::Available;
+        return $connector instanceof CheckedConnector && $connector->failing() ? ConnectorStatus::Failing : ConnectorStatus::Connected;
     }
 
     /**

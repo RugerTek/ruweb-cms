@@ -20,6 +20,12 @@ enum ConnectorStatus: string
      */
     case NeedsReconnect = 'needs_reconnect';
 
+    /**
+     * Active, but the last check of its connection with the external service failed (Odoo: the last «Probar conexión»
+     * could not connect). Reported by CheckedConnector::failing(); the card says why.
+     */
+    case Failing = 'failing';
+
     /** Translation key of the chip (`connectors.status_needs_action`). */
     public function label(): string
     {

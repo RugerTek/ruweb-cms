@@ -15,6 +15,7 @@ return [
     'status_paused' => 'Paused',
     'status_connected' => 'Connected',
     'status_needs_reconnect' => 'Reconnect needed',
+    'status_failing' => 'Error',
 
     // Card groups (App\Connectors\ConnectorCategory)
     'category_sales_channel' => 'Sales channels',

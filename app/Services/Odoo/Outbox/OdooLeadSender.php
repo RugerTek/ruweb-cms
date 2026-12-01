@@ -20,6 +20,9 @@ use Illuminate\Support\Str;
  *   Odoo's "Website" (`utm.medium`). Both are optional: if the UTM models answer with an error they are left out
  *   rather than losing the lead.
  * - `team_id`: the panel's sales team for leads, when chosen.
+ * - `user_id` (salesperson) goes as `false` on purpose: without it Odoo makes the creator (the integration user)
+ *   the salesperson. Verified on Odoo 19: the lead stays without salesperson and keeps the chosen team; the team
+ *   assigns it only if the seller turned on Odoo's own lead assignment.
  */
 final class OdooLeadSender
 {
@@ -65,6 +68,7 @@ final class OdooLeadSender
             'medium_id' => $this->mediumId($client),
             'team_id' => (int) ($settings['leads_team_id'] ?? 0) > 0 ? (int) $settings['leads_team_id'] : null,
         ], fn ($value) => $value !== null && $value !== '');
+        $values['user_id'] = false;
 
         $id = $client->create(self::MODEL, $values);
 

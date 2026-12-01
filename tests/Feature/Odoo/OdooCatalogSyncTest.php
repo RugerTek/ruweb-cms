@@ -497,6 +497,93 @@ class OdooCatalogSyncTest extends TestCase
         $this->assertSame(3, Product::query()->count());
     }
 
+    public function test_names_descriptions_and_attributes_come_in_the_sites_language(): void
+    {
+        // Odoo keeps the source text in English and the Spanish one as a translation, like its demo data.
+        $this->odoo->touch('product.template', 13, ['name' => 'Stainless Steel Flask 1 L', 'description_sale' => 'Double wall flask, keeps water cold for 24 h.']);
+        $this->odoo->translate('product.template', 13, 'name', 'es_PY', 'Termo Acero Inoxidable 1 L')
+            ->translate('product.template', 13, 'description_sale', 'es_PY', 'Termo de doble pared, mantiene el agua fría 24 h.');
+        $this->odoo->touch('product.attribute', 1, ['name' => 'Size']);
+        $this->odoo->translate('product.attribute', 1, 'name', 'es_PY', 'Talle');
+        $this->odoo->touch('product.template.attribute.value', 4, ['name' => 'White']);
+        $this->odoo->translate('product.template.attribute.value', 4, 'name', 'es_PY', 'Blanco');
+        // «Probar conexión» found these active languages; the site's base language is Spanish.
+        $this->languagesFoundByTheTest(['es_PY']);
+
+        $result = $this->sync()->run();
+
+        $this->assertSame('ok', $result['status']);
+        $termo = $this->product(13);
+        $this->assertSame('Termo Acero Inoxidable 1 L', $termo->title);
+        $this->assertStringContainsString('Termo de doble pared', (string) $termo->description);
+        $variant = $this->product(11)->variants->firstWhere('sku', 'REM-BAS-S-BLA');
+        $this->assertSame('S / Blanco', $variant->name);
+        $this->assertSame(['Talle' => 'S', 'Color' => 'Blanco'], $variant->attributes_json);
+        foreach ($this->odoo->calls() as $call) {
+            if (in_array($call['model'], ['product.template', 'product.product', 'product.template.attribute.value'], true) && in_array($call['method'], ['read', 'search_read'], true)
+                && ! in_array($call['args']['fields'] ?? null, [['write_date'], ['image_1920']], true)) {
+                $this->assertSame('es_PY', $call['args']['context']['lang'] ?? null, $call['method'].' '.$call['model'].' reads in the site language');
+            }
+        }
+    }
+
+    public function test_a_language_turned_off_in_odoo_since_the_test_reads_the_source_texts(): void
+    {
+        $this->odoo->touch('product.template', 13, ['name' => 'Stainless Steel Flask 1 L']);
+        $this->odoo->translate('product.template', 13, 'name', 'es_PY', 'Termo Acero Inoxidable 1 L');
+        $this->languagesFoundByTheTest(['es_PY']);
+        // Sending an inactive language would make Odoo refuse every read.
+        $this->odoo->touch('res.lang', 80, ['active' => false]);
+
+        $result = $this->sync()->run();
+
+        $this->assertSame('ok', $result['status']);
+        $this->assertSame('Stainless Steel Flask 1 L', $this->product(13)->title);
+    }
+
+    public function test_never_tested_reads_without_a_language(): void
+    {
+        $this->sync()->run();
+
+        $this->assertSame('Termo Acero Inoxidable 1 L', $this->product(13)->title);
+        $this->assertSame([], array_filter($this->odoo->calls('search_read'), fn (array $call) => isset($call['args']['context']['lang'])));
+    }
+
+    public function test_a_product_turned_into_a_service_or_a_combo_in_odoo_becomes_a_draft(): void
+    {
+        $this->connect(['publish_on_import' => true]);
+        $this->sync()->run();
+        $this->assertSame('published', $this->product(13)->status);
+        $this->odoo->touch('product.template', 13, ['type' => 'service', 'is_storable' => false]);
+        $this->odoo->touch('product.template', 12, ['type' => 'combo', 'is_storable' => false]);
+
+        $result = $this->sync()->run();
+
+        $this->assertSame(2, $result['counts']['drafted']);
+        $this->assertSame('draft', $this->product(13)->status);
+        $this->assertSame('draft', $this->product(12)->status);
+        $this->assertSame('published', $this->product(11)->status);
+        $this->assertSame(3, Product::query()->count(), 'nothing is deleted');
+
+        // Back to a good in Odoo: published again.
+        $this->odoo->touch('product.template', 13, ['type' => 'consu', 'is_storable' => true]);
+        $this->sync()->run();
+        $this->assertSame('published', $this->product(13)->status);
+    }
+
+    /**
+     * The `connection` row as a successful «Probar conexión» leaves it, with the active Odoo languages.
+     *
+     * @param  list<string>  $languages
+     */
+    private function languagesFoundByTheTest(array $languages): void
+    {
+        OdooSyncCursor::query()->updateOrCreate(['stream' => OdooSyncCursor::STREAM_CONNECTION], [
+            'last_status' => OdooSyncCursor::STATUS_OK,
+            'state_json' => ['version' => '19.0', 'major' => 19, 'minor' => 0, 'transport' => 'json2', 'uid' => FakeOdooClient::UID, 'modules' => $this->odoo->modules, 'languages' => $languages],
+        ]);
+    }
+
     private function sync(): OdooCatalogSync
     {
         return app(OdooCatalogSync::class);

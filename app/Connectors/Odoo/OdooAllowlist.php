@@ -20,7 +20,7 @@ final class OdooAllowlist
         'product.attribute.value', 'product.template.attribute.value', 'product.template.attribute.line',
         'product.pricelist', 'product.pricelist.item', 'stock.quant', 'stock.warehouse', 'account.tax',
         // Company, currency, places.
-        'res.company', 'res.currency', 'res.country', 'res.country.state',
+        'res.company', 'res.currency', 'res.country', 'res.country.state', 'res.lang',
         // "Test connection": who the API key belongs to and which apps are installed.
         'res.users', 'ir.module.module', 'ir.model', 'ir.model.data',
         // Orders and leads: look up before creating (idempotency) and their options.
