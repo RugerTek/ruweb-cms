@@ -14,9 +14,8 @@ return [
     'bar' => 'Soporte RügerTek – :name (:email) — vence :time',
     'exit' => 'Salir del modo soporte',
     'blocked_title' => 'No disponible en modo soporte',
-    'credentials_blocked' => 'En modo soporte no se pueden crear, invitar, editar ni borrar usuarios, ni crear contraseñas, claves o tokens que sigan sirviendo después de la sesión, ni descargar o restaurar copias del sitio (llevan las cuentas y sus contraseñas). Pedile al administrador del sitio que lo haga desde su cuenta.',
+    'credentials_blocked' => 'En modo soporte no se pueden crear contraseñas, claves o tokens que sigan sirviendo después de la sesión, ni descargar, subir o restaurar copias del sitio (llevan las cuentas y sus contraseñas). Pedile al administrador del sitio que lo haga desde su cuenta.',
     'blocked_back' => 'Volver al panel',
-    'users_blocked_notice' => 'No disponible en modo soporte: podés ver los usuarios, pero solo un administrador del sitio puede crearlos, cambiarlos o borrarlos.',
     'use_console_title' => 'El acceso de soporte se inicia desde la consola',
     'use_console_body' => 'Este enlace ya no sirve para entrar. Abrí el sitio desde la consola de RuWeb Cloud con «Entrar al admin».',
 
@@ -69,6 +68,7 @@ return [
         'changed_on' => 'Lo activó :name el :date.',
         'changed_off' => 'Lo desactivó :name el :date.',
         'only_client_admins' => 'Solo un administrador del sitio puede cambiar esto; el equipo de soporte no.',
+        'managed' => 'RügerTek administra este sitio, así que el acceso de soporte está siempre activo y no se desactiva desde acá. Cada ingreso queda registrado abajo, con quién, cuándo y por qué. Para cortar el acceso, pedíselo a RügerTek.',
         'confirm_required' => 'Confirmá el cambio para seguir.',
         'confirm_off' => '¿Desactivar el acceso de soporte de RügerTek? Si alguien de soporte está adentro ahora, su sesión se cierra en el momento.',
         'confirm_on' => '¿Activar el acceso de soporte de RügerTek? Van a poder entrar a tu panel para ayudarte, y cada ingreso queda registrado acá.',
@@ -104,6 +104,7 @@ return [
         'expired' => 'Venció el tiempo',
         'replaced' => 'Entró otra sesión en el mismo navegador',
         'disabled' => 'Se desactivó el acceso de soporte',
+        'keys_removed' => 'RügerTek cortó el acceso de soporte',
     ],
 
     'summary' => [
@@ -162,6 +163,7 @@ return [
             'payment_fail' => 'Marcó como fallido :subject',
             'payment_refund' => 'En :subject, registró un reembolso',
             'payment_resolve' => 'Resolvió :subject',
+            'password_reset' => 'Envió el enlace de cambio de contraseña para :subject',
         ],
         'not_applied' => '(no se aplicó, respuesta :status)',
         'blocked' => '(no se aplicó: no disponible en modo soporte)',
@@ -233,5 +235,17 @@ return [
         'connector' => 'el conector',
         'submission' => 'el mensaje recibido',
         'mcp_api_key' => 'la clave de MCP',
+    ],
+
+    'users' => [
+        'created_by' => 'Creado por soporte RügerTek (:email)',
+        'invite_note' => 'Al crear el usuario le llega un correo para que elija su contraseña: en modo soporte nadie la conoce.',
+        'email_locked' => 'En modo soporte no se puede cambiar el correo de un usuario: es donde le llegan los enlaces para cambiar la contraseña.',
+        'send_reset' => 'Enviar enlace para cambiar la contraseña',
+        'confirm_send_reset' => '¿Mandarle a este usuario un enlace a su correo actual para que cambie su contraseña?',
+        'reset_sent' => 'Listo: le mandamos a :email un enlace para cambiar la contraseña.',
+        'welcome_set_password' => 'Para entrar, elegí tu contraseña con el botón de abajo. El enlace vence en :minutes minutos.',
+        'welcome_set_password_cta' => 'Elegir mi contraseña',
+        'welcome_expired_link' => 'Si el enlace venció, pedí uno nuevo en :url con este mismo correo.',
     ],
 ];

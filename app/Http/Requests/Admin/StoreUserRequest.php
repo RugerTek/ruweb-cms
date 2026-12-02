@@ -24,7 +24,7 @@ class StoreUserRequest extends FormRequest
 
     public function rules(): array
     {
-        return [
+        $rules = [
             'name' => ['required', 'string', 'max:255'],
             'username' => Username::rules(),
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
@@ -32,5 +32,13 @@ class StoreUserRequest extends FormRequest
             'role' => ['required', 'string', 'in:'.implode(',', config('cms.roles', []))],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ];
+        if ($this->user()?->isSupport()) {
+            // A RügerTek support account never sets a password it would know: the new user gets a link to choose one
+            // (docs/operations/support-access.md#users).
+            $rules['password'] = ['prohibited'];
+            $rules['password_confirmation'] = ['prohibited'];
+        }
+
+        return $rules;
     }
 }

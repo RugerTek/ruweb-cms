@@ -96,6 +96,7 @@ class SupportActivitySummary
         'admin.connectors.deactivate' => 'deactivate',
         'admin.orders.odoo-retry' => 'odoo_retry',
         'admin.orders.transition' => 'transition',
+        'admin.users.password-reset' => 'password_reset',
         'admin.orders.resend' => 'resend',
         'admin.orders.note' => 'note',
         'admin.payments.confirm' => 'payment_confirm',

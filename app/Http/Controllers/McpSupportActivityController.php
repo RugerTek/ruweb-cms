@@ -66,12 +66,12 @@ class McpSupportActivityController extends Controller
         ]);
     }
 
-    /** @return array{allowed: bool, changed_by: ?string, changed_at: ?string} */
+    /** @return array{allowed: bool, client_can_disable: bool, changed_by: ?string, changed_at: ?string} */
     private function access(): array
     {
         $state = $this->switch->state();
 
-        return ['allowed' => $state['allowed'], 'changed_by' => $state['changed_by'], 'changed_at' => $state['changed_at']?->toIso8601String()];
+        return ['allowed' => $state['allowed'], 'client_can_disable' => $state['client_can_disable'], 'changed_by' => $state['changed_by'], 'changed_at' => $state['changed_at']?->toIso8601String()];
     }
 
     /** @return array<string, mixed> */

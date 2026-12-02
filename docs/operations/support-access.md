@@ -4,7 +4,8 @@ RügerTek operators enter the admin of a Ruweb site from the RuWeb Cloud console
 total (an administrator account), always with a stated **reason**, and **everything is recorded**: who entered, when,
 why, for how long, every screen they opened and every change they made. The client sees it twice: a notice on the
 admin home («Soporte RügerTek (Ana) entró hoy a las 15:20 — Motivo: …») and the full record in Admin > Actividad de
-soporte. **Each site can turn support access off** from that screen.
+soporte. **Each self-hosted site can turn support access off** from that screen; on sites RügerTek hosts and manages
+the client sees everything but cannot turn it off ([Turning It Off](#turning-it-off)).
 
 The model is Amiba's support session (mandatory reason, sessions that expire by themselves, a switch that closes open
 sessions on their next request), adapted to a console that signs passes with a key it never sees: the private key is
@@ -132,7 +133,11 @@ entry is one of:
 
 Commas inside a JWK do not split entries. Only the first two entries are used; an entry that is not a valid P-256
 public key (an RSA key, another curve, a point off the curve, a v1 Ed25519 key, garbage) is ignored. With no valid key
-the feature is off and the entry answers 404.
+the feature is off: the entry answers 404 and every open support session ends on its next request
+(`end_reason = keys_removed`). Removing the key is how RügerTek cuts support access to a site at once.
+
+With `APP_ENV=production` and `RUWEB_SUPPORT_DEV_PRIVATE_KEY` set, the feature is off too, whatever the public keys,
+and a critical log line says so: a `.env` copied from development must not let its key open a production admin.
 
 Getting the public key out of Key Vault (the private key never leaves it):
 
@@ -161,7 +166,8 @@ other site at risk.
 | `RUWEB_SUPPORT_ISSUER` | Expected `iss`; default `ruweb-cloud`. |
 | `RUWEB_SUPPORT_OPERATOR_DOMAIN` | Domain of operator emails; default `rugertek.com`. |
 | `RUWEB_SUPPORT_RETENTION_DAYS` | Days the record is kept; default 365. |
-| `RUWEB_SUPPORT_DEV_PRIVATE_KEY` | Development only: P-256 signing key (PKCS#8 PEM body) for `support:issue-pass`. Ignored unless `APP_ENV` is `local` or `testing`. Never set it on a real site. |
+| `RUWEB_SUPPORT_DEV_PRIVATE_KEY` | Development only: P-256 signing key (PKCS#8 PEM body) for `support:issue-pass`. Ignored unless `APP_ENV` is `local` or `testing`. Never set it on a real site: with `APP_ENV=production` it turns support access off. |
+| `RUWEB_SUPPORT_CLIENT_CAN_DISABLE` | Whether the client's administrators may turn support access off; default `true` (self-hosted sites). `false` on sites RügerTek hosts and manages, see [Turning It Off](#turning-it-off). |
 
 They are read in `config/cms.php` under `support_access`, together with the fixed limits (`max_pass_lifetime` 30,
 `clock_skew` 30, `default_session_ttl` 7200, `max_session_ttl` 14400). Run `php artisan config:clear` (or
@@ -175,7 +181,7 @@ They are read in `config/cms.php` under `support_access`, together with the fixe
 4. When every site has the new key, remove the old one: `RUWEB_SUPPORT_PUBLIC_KEYS=<next>`.
 
 To revoke a compromised console key immediately, remove it from every site (and disable it in Key Vault). Passes
-signed with it stop working at once. A third key in the list is ignored, so a rotation never widens to more than two
+signed with it stop working at once, and support sessions already open end on their next request. A third key in the list is ignored, so a rotation never widens to more than two
 trusted keys.
 
 ## Turning It Off
@@ -187,6 +193,7 @@ Admin > Actividad de soporte shows the switch «Permitir acceso de soporte de R�
   route answers 403 (the attempt is recorded). Editors get 403.
 - Every change is a row of `support_access_changes`: `allowed`, `user_id`, `user_name`, `ip`, `changed_at`. The
   screen shows the last one («Lo desactivó Laura el 26/11/2026 15:20»).
+- Rows are read in insertion order (`id`), never by `changed_at`, so no clock and no imported date can reorder them.
 - Off: the entry answers the same 404 as any rejection (the pass is not even read; log code `switched_off`), every
   open support session is closed at once with `end_reason = disabled`, and `EnforceSupportSession` also checks the
   switch on every request of a support account, so a session still open in a browser ends on its next request with
@@ -196,6 +203,13 @@ Admin > Actividad de soporte shows the switch «Permitir acceso de soporte de R�
 The switch is not a setting: `settings_update`, the settings screen and the installer cannot change it, and there is
 no MCP tool that changes it (support accounts cannot use MCP keys, but an MCP write tool would still be a second way
 in). `support_activity_list` reports it read-only in `meta.access`.
+
+**Sites RügerTek hosts and manages** set `RUWEB_SUPPORT_CLIENT_CAN_DISABLE=false`. There the client cannot turn support
+access off: the screen says that RügerTek manages the site, that every entry is recorded below and that cutting
+access is asked to RügerTek; the route answers 403. The switch is ignored, so a site that had it off before moving to
+RügerTek hosting is open to support again (its history stays). RügerTek cuts access by removing the console key from
+the site ([Keys](#keys)). Everything the client sees about each entry (the notice, the activity, who, when and why) is
+the same as on a self-hosted site. `support_activity_list` reports it in `meta.access.client_can_disable`.
 
 ## Client Notice
 
@@ -219,8 +233,9 @@ reviews) already says which operator did what.
 - `role: desarrollo` also gets `can_manage_custom_code` ([custom-code.md](custom-code.md)); `operacion` does not.
 - It cannot sign in through the login form (`LoginRequest` excludes support accounts), never gets a password reset
   link, and its MCP keys are refused (`AuthenticateMcpApiKey`).
-- During support it cannot manage the client's users or create credentials that would outlive the session (see
-  [What Support Mode Blocks](#what-support-mode-blocks)). It cannot change the support switch either.
+- During support it cannot create credentials that would outlive the session (see
+  [What Support Mode Blocks](#what-support-mode-blocks)). It cannot change the support switch either. It manages the
+  client's users without ever knowing a password ([Users](#users)).
 - It is hidden from the client's user management (not listed, not counted, edit and delete answer 404), from
   reviewer and submission assignee lists, and from site emails to administrators (`User::clientAccounts()`).
 - If the operator's email already belongs to an ordinary user of the site, that user is **never** reused or
@@ -237,20 +252,34 @@ disponible en modo soporte)».
 
 | What | Routes |
 |---|---|
-| The client's users: create (there are no invitations), edit (name, email, role, password), delete | `admin.users.create`, `admin.users.store`, `admin.users.update`, `admin.users.destroy` |
 | Its own account: email, password, two-factor setup, disable and recovery codes | `admin.profile.information.update`, `admin.profile.password.update`, `admin.two-factor.enable`, `admin.two-factor.confirm`, `admin.two-factor.disable`, `admin.two-factor.recovery` |
 | MCP/API keys | `admin.claude-mcp.api-key.generate` |
 | A new feed token (a new secret feed URL) | `admin.connectors.rotate` |
 | A preview link of a draft (works without signing in for up to 7 days) | `admin.editorial.share` |
 | Site snapshots: a download carries every account's password hash, and an upload and restore can bring back an administrator whose password the operator knows | `admin.developer-tools.download`, `admin.developer-tools.upload`, `admin.developer-tools.restore` |
 
-Seeing stays allowed. Support can open the users list and a user's form, with the notice «No disponible en modo
-soporte»; the list hides «Nuevo usuario» and delete. Revoking MCP keys or preview links stays allowed, because it removes
+The client's users are not in this list: support manages them without ever knowing a password ([Users](#users)).
+Revoking MCP keys or preview links stays allowed, because it removes
 access and never grants it. Activating a feed connector for the first time creates its feed token; that stays allowed
 because setting up connectors is a support task, and the client can regenerate the token from the panel.
 
 MCP has no tool that creates users or keys. A support session cannot reach MCP anyway: a support account cannot use any
 MCP key (`AuthenticateMcpApiKey`), so `connectors_rotate_token` and the other MCP tools are out of its reach.
+
+## Users
+
+RügerTek support keeps full control of the client's users, with no loose door: nobody from RügerTek ever knows the
+password of an account, and whatever support creates says who created it.
+
+- **Creating a user** works as for any administrator, without the password fields (`StoreUserRequest` refuses them
+  from a support account). The user gets the welcome email with a link to choose a password (the standard reset link,
+  valid `auth.passwords.users.expire` minutes; an expired link is renewed with «¿Olvidaste tu contraseña?» and the same
+  email). The user keeps `created_by_support_operator` (operator email) and `created_by_support_session_id`, shown in
+  user management as «Creado por soporte RügerTek (<email>)», and the support activity names the user it created.
+- **On existing users** support can change the name, username and role, and delete them, but not set a password or
+  change the email (the address that receives reset links): `UpdateUserRequest` refuses both. Instead, «Enviar enlace
+  para cambiar la contraseña» (`POST /admin/users/{user}/password-reset`, any administrator) sends the standard reset
+  link to the user's current email.
 
 ## Support Sessions
 
@@ -261,7 +290,8 @@ the same user, before `expires_at`. Otherwise it signs the operator out. An expi
 a 404. Activity does not extend the session.
 
 `end_reason`: `exit` («Salir del modo soporte», `POST /admin/support/exit`), `logout`, `expired`, `replaced` (a new pass
-opened in the same browser), `disabled` (the client turned support access off).
+opened in the same browser), `disabled` (the client turned support access off), `keys_removed` (the console key was
+removed or the feature went off, [Keys](#keys)).
 
 ## What Is Recorded
 
@@ -369,4 +399,5 @@ the support controllers, middleware, routes, views and this document) and in RuW
 button and the Key Vault signing), are reviewed by RugerTek Cybersecurity before they are merged. The review checks
 at least: the key is non-exportable and only the console identity can `sign` with it; the pass lifetime and clock
 tolerance; the reason is required on both sides; the switch cannot be changed by a support account or through MCP;
-nothing logs the pass.
+nothing logs the pass; support never learns a password and cannot leave an account or a snapshot that outlives the
+session.

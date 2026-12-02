@@ -19,6 +19,9 @@ class SupportActivityRecorder
 {
     public const MAX_FIELDS = 60;
 
+    /** Request attribute a controller sets when the subject only exists after the action (a user created by store). */
+    public const SUBJECT_ATTRIBUTE = 'support_subject';
+
     private const MAX_DEPTH = 3;
 
     /** Framework fields that say nothing about what changed. */
@@ -89,6 +92,10 @@ class SupportActivityRecorder
      */
     private function subject(Request $request): array
     {
+        $created = $request->attributes->get(self::SUBJECT_ATTRIBUTE);
+        if ($created instanceof Model) {
+            return [Str::snake(class_basename($created)), (string) $created->getKey(), $this->label($created)];
+        }
         $parameters = $request->route()?->parameters() ?? [];
         foreach ($parameters as $value) {
             if ($value instanceof Model) {

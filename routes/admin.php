@@ -9,6 +9,7 @@ use App\Http\Controllers\Admin\CacheController;
 use App\Http\Controllers\Admin\ClaudeMcpController;
 use App\Http\Controllers\Admin\ContentStatusController;
 use App\Http\Controllers\Admin\CustomCodeController;
+use App\Http\Controllers\Admin\CustomCodePreviewController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\DeveloperToolsController;
 use App\Http\Controllers\Admin\EditorialControlController;
@@ -32,8 +33,8 @@ use App\Http\Controllers\Admin\SupportActivityController;
 use App\Http\Controllers\Admin\TaxonomyController;
 use App\Http\Controllers\Admin\TwoFactorController;
 use App\Http\Controllers\Admin\UserController;
-use App\Http\Middleware\EnsureAccountSession;
 use App\Http\Middleware\EnforceSupportSession;
+use App\Http\Middleware\EnsureAccountSession;
 use App\Http\Middleware\EnsureShopCatalog;
 use App\Http\Middleware\ProtectEditorialMutation;
 use App\Http\Middleware\ProtectLiveEditor;
@@ -140,13 +141,15 @@ Route::middleware(['auth', 'role:admin,editor', EnforceSupportSession::class, En
 
     // Settings (admin only)
     Route::middleware('role:admin')->group(function () {
-        Route::post('custom-code/{id}/test-preview', \App\Http\Controllers\Admin\CustomCodePreviewController::class)->whereNumber('id')->name('custom-code.test-preview');
+        Route::post('custom-code/{id}/test-preview', CustomCodePreviewController::class)->whereNumber('id')->name('custom-code.test-preview');
         Route::resource('custom-code', CustomCodeController::class)->except(['show', 'destroy'])->parameters(['custom-code' => 'id']);
         Route::post('custom-code/{id}/activate', [CustomCodeController::class, 'activate'])->whereNumber('id')->name('custom-code.activate');
         Route::post('custom-code/{id}/deactivate', [CustomCodeController::class, 'deactivate'])->whereNumber('id')->name('custom-code.deactivate');
         Route::post('custom-code/{id}/evaluate', [CustomCodeController::class, 'evaluate'])->whereNumber('id')->name('custom-code.evaluate');
         Route::resource('users', UserController::class)
             ->except(['show']);
+        // The reset link to the user's current email: how RügerTek support helps without knowing a password.
+        Route::post('users/{user}/password-reset', [UserController::class, 'sendPasswordReset'])->name('users.password-reset');
 
         Route::get('analytics', [AnalyticsController::class, 'index'])->name('analytics.index');
         Route::put('analytics', [AnalyticsController::class, 'update'])->name('analytics.update');

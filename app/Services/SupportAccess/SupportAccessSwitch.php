@@ -11,10 +11,15 @@ use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
 /**
- * «Permitir acceso de soporte de RügerTek» (docs/operations/support-access.md#turning-it-off): each site decides. On
- * by default (no row yet); every change is a row in `support_access_changes` (who and when), so the current state is
- * the latest row. Only the client's own administrators may change it, never a support account. Turning it off closes
- * every open support session at once; EnforceSupportSession also checks it on every request of a support account.
+ * «Permitir acceso de soporte de RügerTek» (docs/operations/support-access.md#turning-it-off). On by default (no row
+ * yet); every change is a row in `support_access_changes` (who and when), so the current state is the latest row (by
+ * id: insertion order, which no clock or imported timestamp can reorder). Only the client's own administrators may
+ * change it, never a support account. Turning it off closes every open support session at once; EnforceSupportSession
+ * also checks it on every request of a support account.
+ *
+ * Sites RügerTek hosts and manages set `cms.support_access.client_can_disable` to false: the client still sees who
+ * entered, when and why, but cannot turn it off, and the switch is ignored (a site that had it off is open to support
+ * again); RügerTek cuts access by removing the console key from the site (SupportAccessKeys).
  */
 class SupportAccessSwitch
 {
@@ -25,27 +30,37 @@ class SupportAccessSwitch
 
     public function allowed(): bool
     {
+        if (! self::clientCanDisable()) {
+            return true;
+        }
         $latest = $this->latest();
 
         return $latest === null || (bool) $latest->allowed;
     }
 
-    /** @return array{allowed: bool, changed_by: ?string, changed_at: ?Carbon} */
+    /** False on sites RügerTek hosts: the client cannot turn support access off (RUWEB_SUPPORT_CLIENT_CAN_DISABLE). */
+    public static function clientCanDisable(): bool
+    {
+        return (bool) config('cms.support_access.client_can_disable', true);
+    }
+
+    /** @return array{allowed: bool, client_can_disable: bool, changed_by: ?string, changed_at: ?Carbon} */
     public function state(): array
     {
         $latest = $this->latest();
 
         return [
-            'allowed' => $latest === null || (bool) $latest->allowed,
+            'allowed' => $this->allowed(),
+            'client_can_disable' => self::clientCanDisable(),
             'changed_by' => $latest?->user_name,
             'changed_at' => $latest === null ? null : Carbon::parse($latest->changed_at),
         ];
     }
 
-    /** Who may change it: an administrator of the client, never a RügerTek support account. */
+    /** Who may change it: an administrator of the client, never a RügerTek support account, and only where the client may. */
     public function canChange(?User $user): bool
     {
-        return $user !== null && $user->isAdmin() && ! $user->isSupport();
+        return self::clientCanDisable() && $user !== null && $user->isAdmin() && ! $user->isSupport();
     }
 
     /** @return int support sessions closed by this change */
@@ -84,7 +99,7 @@ class SupportAccessSwitch
     private function latest(): ?object
     {
         if ($this->latest === false) {
-            $this->latest = DB::table('support_access_changes')->orderByDesc('changed_at')->orderByDesc('id')->first();
+            $this->latest = DB::table('support_access_changes')->orderByDesc('id')->first();
         }
 
         return $this->latest;

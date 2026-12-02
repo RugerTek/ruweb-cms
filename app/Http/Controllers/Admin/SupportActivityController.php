@@ -64,6 +64,7 @@ class SupportActivityController extends Controller
     /** «Permitir acceso de soporte de RügerTek»: on or off, confirmed, recorded with who and when. */
     public function access(Request $request, SupportAccessSwitch $switch): RedirectResponse
     {
+        abort_unless(SupportAccessSwitch::clientCanDisable(), 403, __('support.access.managed'));
         abort_unless($switch->canChange($request->user()), 403, __('support.access.only_client_admins'));
         $validated = $request->validate([
             'allowed' => ['required', 'boolean'],

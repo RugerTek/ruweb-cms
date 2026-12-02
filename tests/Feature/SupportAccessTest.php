@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Controllers\McpSupportActivityController;
 use App\Http\Middleware\EnforceSupportSession;
 use App\Http\Middleware\RecordSupportActivity;
+use App\Mail\UserWelcome;
 use App\Mcp\ToolRegistry;
 use App\Models\McpApiKey;
 use App\Models\NotFoundHit;
@@ -28,7 +29,9 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -568,16 +571,15 @@ class SupportAccessTest extends TestCase
         $this->enterAsSupport();
         $editor = User::factory()->create(['role' => 'editor', 'name' => 'Pedro Editor']);
 
-        // Support mode cannot delete users (test_support_mode_cannot_manage_users_nor_create_lasting_credentials), but the
-        // attempt is recorded with what it was about.
-        $this->delete(route('admin.users.destroy', $editor))->assertForbidden();
+        // Captured before the action runs: the deleted user keeps its name in the record.
+        $this->delete(route('admin.users.destroy', $editor))->assertRedirect(route('admin.users.index'));
 
         $audit = SupportAudit::query()->where('method', 'DELETE')->sole();
         $this->assertSame('user', $audit->subject_type);
         $this->assertSame((string) $editor->id, $audit->subject_id);
         $this->assertSame('Pedro Editor', $audit->subject_label);
-        $this->assertSame('Borró el usuario «Pedro Editor» (no se aplicó: no disponible en modo soporte)', app(SupportActivitySummary::class)->describe($audit));
-        $this->assertNotNull($editor->fresh());
+        $this->assertSame('Borró el usuario «Pedro Editor»', app(SupportActivitySummary::class)->describe($audit));
+        $this->assertNull($editor->fresh());
     }
 
     public function test_the_client_admin_sees_the_activity_and_an_editor_does_not(): void
@@ -854,13 +856,7 @@ class SupportAccessTest extends TestCase
     /** @return array<string, array{0: string, 1: string, 2: array<string, mixed>, 3: array<string, mixed>}> */
     public static function blockedInSupportMode(): array
     {
-        $user = ['name' => 'Nuevo', 'email' => 'nuevo@cliente.com.py', 'role' => 'admin', 'password' => 'Una-clave-larga-123', 'password_confirmation' => 'Una-clave-larga-123'];
-
         return [
-            'create a user (form)' => ['GET', 'admin.users.create', [], []],
-            'create a user' => ['POST', 'admin.users.store', [], $user],
-            'edit a user (role, email, password)' => ['PUT', 'admin.users.update', ['user' => 'client'], ['name' => 'Cliente', 'email' => 'cliente@cliente.com.py', 'role' => 'admin', 'password' => 'Otra-clave-larga-123', 'password_confirmation' => 'Otra-clave-larga-123']],
-            'delete a user' => ['DELETE', 'admin.users.destroy', ['user' => 'client'], []],
             'own email' => ['PUT', 'admin.profile.information.update', [], ['name' => 'Ana', 'email' => 'ana@gmail.com']],
             'own password' => ['PUT', 'admin.profile.password.update', [], ['password' => 'Una-clave-larga-123', 'password_confirmation' => 'Una-clave-larga-123']],
             'two-factor enable' => ['POST', 'admin.two-factor.enable', [], []],
@@ -877,7 +873,7 @@ class SupportAccessTest extends TestCase
     }
 
     #[DataProvider('blockedInSupportMode')]
-    public function test_support_mode_cannot_manage_users_nor_create_lasting_credentials(string $method, string $name, array $parameters, array $data): void
+    public function test_support_mode_cannot_create_lasting_credentials(string $method, string $name, array $parameters, array $data): void
     {
         $client = User::factory()->create(['role' => 'editor', 'email' => 'cliente@cliente.com.py']);
         $this->enterAsSupport();
@@ -903,26 +899,173 @@ class SupportAccessTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/^(GET|POST|PUT|PATCH|DELETE) \//', $line);
     }
 
-    public function test_support_mode_sees_the_users_but_cannot_change_them(): void
+    public function test_support_creates_a_user_by_invitation_and_never_knows_the_password(): void
     {
-        $client = User::factory()->create(['role' => 'editor', 'name' => 'Cliente Editor']);
+        Mail::fake();
         $this->enterAsSupport();
+        $session = SupportSession::query()->sole();
 
-        $this->get(route('admin.users.index'))->assertOk()->assertSee('Cliente Editor')
-            ->assertSee(__('support.users_blocked_notice', [], 'es'))
-            ->assertDontSee(route('admin.users.create'), false)
-            ->assertDontSee('action="'.route('admin.users.destroy', $client).'"', false);
-        $this->get(route('admin.users.edit', $client))->assertOk()->assertSee(__('support.users_blocked_notice', [], 'es'));
-        $this->putJson(route('admin.users.update', $client), ['name' => 'X', 'email' => 'x@example.com', 'role' => 'admin'])
-            ->assertForbidden()->assertJsonPath('message', __('support.blocked_title', [], 'es').'. '.__('support.credentials_blocked', [], 'es'));
-        $this->assertSame('editor', $client->fresh()->role);
+        $this->get(route('admin.users.create'))->assertOk()
+            ->assertSee('data-invite-note', false)
+            ->assertDontSee('name="password"', false);
+        // A password typed in support mode is refused, and nothing is created.
+        $this->post(route('admin.users.store'), ['name' => 'Laura', 'username' => 'laura', 'email' => 'laura@cliente.test', 'role' => 'admin', 'password' => 'conocida-123', 'password_confirmation' => 'conocida-123'])
+            ->assertSessionHasErrors('password');
+        $this->assertFalse(User::query()->where('email', 'laura@cliente.test')->exists());
 
-        // A client administrator keeps every action.
+        $this->post(route('admin.users.store'), ['name' => 'Laura', 'username' => 'laura', 'email' => 'laura@cliente.test', 'role' => 'admin'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+        $laura = User::query()->where('email', 'laura@cliente.test')->sole();
+        $this->assertFalse((bool) $laura->is_support);
+        $this->assertSame('ana@rugertek.com', $laura->created_by_support_operator);
+        $this->assertSame($session->id, (int) $laura->created_by_support_session_id);
+
+        // The email carries a link to choose a password, never a password.
+        $url = null;
+        Mail::assertSent(UserWelcome::class, function (UserWelcome $mail) use ($laura, &$url): bool {
+            $url = $mail->setPasswordUrl;
+
+            return $mail->user->is($laura) && $mail->plainPassword === null && $url !== null;
+        });
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        $this->assertSame('laura@cliente.test', $query['email']);
+        $token = basename((string) parse_url($url, PHP_URL_PATH));
+        $this->assertSame(route('admin.password.reset', ['token' => $token, 'email' => 'laura@cliente.test']), $url);
+        $this->assertTrue(Password::broker()->tokenExists($laura, $token));
+
+        // The support activity names the created user.
+        $audit = SupportAudit::query()->where('route_name', 'admin.users.store')->where('status', 302)->latest('id')->firstOrFail();
+        $this->assertSame(['user', (string) $laura->id, 'Laura'], [$audit->subject_type, $audit->subject_id, $audit->subject_label]);
+        $this->assertSame('Creó el usuario «Laura»', app(SupportActivitySummary::class)->describe($audit));
+
+        // The client sees who created it.
         $this->post(route('admin.support.exit'));
         $admin = User::factory()->create(['role' => 'admin']);
         $this->actingAs($admin)->get(route('admin.users.index'))->assertOk()
-            ->assertSee(route('admin.users.create'), false)
-            ->assertDontSee(__('support.users_blocked_notice', [], 'es'));
+            ->assertSee('Creado por soporte RügerTek (ana@rugertek.com)');
+
+        // Laura chooses her password with the link and it works.
+        auth()->guard('web')->logout();
+        $this->post(route('admin.password.update'), ['token' => $token, 'email' => 'laura@cliente.test', 'password' => 'Una-clave-de-Laura-2026', 'password_confirmation' => 'Una-clave-de-Laura-2026'])
+            ->assertRedirect(route('admin.login'));
+        $this->assertTrue(Hash::check('Una-clave-de-Laura-2026', $laura->fresh()->password));
+    }
+
+    public function test_support_cannot_set_a_password_or_move_the_email_of_an_existing_user(): void
+    {
+        $owner = User::factory()->create(['role' => 'admin', 'name' => 'Dueña', 'email' => 'duena@cliente.test']);
+        $hash = $owner->password;
+        $this->enterAsSupport();
+        $fields = ['name' => 'Dueña', 'email' => 'duena@cliente.test', 'role' => 'admin'];
+
+        $this->put(route('admin.users.update', $owner), [...$fields, 'password' => 'conocida-123', 'password_confirmation' => 'conocida-123'])
+            ->assertSessionHasErrors('password');
+        $this->put(route('admin.users.update', $owner), [...$fields, 'email' => 'operador@otro.test'])
+            ->assertSessionHasErrors('email');
+        $this->assertSame([$hash, 'duena@cliente.test'], [$owner->fresh()->password, $owner->fresh()->email]);
+
+        // Everything else stays in support's hands: name and role (same email, any case).
+        $this->put(route('admin.users.update', $owner), [...$fields, 'name' => 'Dueña del sitio', 'email' => 'Duena@Cliente.test', 'role' => 'editor'])
+            ->assertSessionHasNoErrors();
+        $fresh = $owner->fresh();
+        $this->assertSame(['Dueña del sitio', 'editor', $hash, 'duena@cliente.test'], [$fresh->name, $fresh->role, $fresh->password, $fresh->email]);
+
+        // The edit screen offers the reset link instead of password fields.
+        $this->get(route('admin.users.edit', $owner))->assertOk()
+            ->assertDontSee('name="password"', false)
+            ->assertSee(route('admin.users.password-reset', $owner), false);
+
+        // And support can delete a user of the client, recorded like any other write.
+        $this->delete(route('admin.users.destroy', $owner))->assertRedirect(route('admin.users.index'));
+        $this->assertNull(User::query()->find($owner->id));
+        $this->assertSame(302, SupportAudit::query()->where('route_name', 'admin.users.destroy')->sole()->status);
+    }
+
+    public function test_the_reset_link_goes_to_the_current_email_and_only_administrators_send_it(): void
+    {
+        Notification::fake();
+        $owner = User::factory()->create(['role' => 'admin', 'name' => 'Dueña', 'email' => 'duena@cliente.test']);
+        $this->enterAsSupport();
+
+        $this->post(route('admin.users.password-reset', $owner))->assertRedirect(route('admin.users.edit', $owner))
+            ->assertSessionHas('success');
+        Notification::assertSentTo($owner, ResetPassword::class);
+        $audit = SupportAudit::query()->where('route_name', 'admin.users.password-reset')->sole();
+        $this->assertSame('Envió el enlace de cambio de contraseña para el usuario «Dueña»', app(SupportActivitySummary::class)->describe($audit));
+        $support = User::query()->where('email', 'ana@rugertek.com')->sole();
+        $this->post(route('admin.users.password-reset', $support))->assertNotFound();
+        $this->post(route('admin.support.exit'));
+
+        $editor = User::factory()->create(['role' => 'editor']);
+        $this->actingAs($editor)->post(route('admin.users.password-reset', $owner))->assertForbidden();
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->travel(2)->minutes();
+        $this->actingAs($admin)->post(route('admin.users.password-reset', $owner))->assertSessionHas('success');
+    }
+
+    public function test_a_client_admin_still_creates_users_with_a_password(): void
+    {
+        Mail::fake();
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($admin)->get(route('admin.users.create'))->assertOk()->assertSee('name="password"', false);
+        $this->actingAs($admin)->post(route('admin.users.store'), ['name' => 'Pablo', 'username' => 'pablo', 'email' => 'pablo@cliente.test', 'role' => 'editor', 'password' => 'clave-de-pablo', 'password_confirmation' => 'clave-de-pablo'])
+            ->assertSessionHasNoErrors();
+        $pablo = User::query()->where('email', 'pablo@cliente.test')->sole();
+        $this->assertNull($pablo->created_by_support_operator);
+        Mail::assertSent(UserWelcome::class, fn (UserWelcome $mail): bool => $mail->plainPassword === 'clave-de-pablo' && $mail->setPasswordUrl === null);
+    }
+
+    public function test_the_switch_follows_the_order_of_its_rows_not_their_dates(): void
+    {
+        // A row dated in the future (a wrong clock, an imported row) does not win over a later change.
+        DB::table('support_access_changes')->insert(['allowed' => true, 'user_id' => null, 'user_name' => 'X', 'ip' => null, 'changed_at' => '2099-01-01 00:00:00']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($admin)->post(route('admin.support-activity.access'), ['allowed' => 0, 'confirm' => 1])->assertRedirect();
+        auth()->guard('web')->logout();
+
+        $this->enter($this->pass())->assertNotFound();
+    }
+
+    public function test_removing_the_public_key_ends_open_support_sessions_at_once(): void
+    {
+        $this->enterAsSupport();
+        config(['cms.support_access.public_keys' => null]);
+
+        $this->get(route('admin.dashboard'))->assertForbidden()->assertSee(__('support.ended_body', [], 'es'));
+        $this->assertGuest();
+        $this->assertSame('keys_removed', SupportSession::query()->sole()->end_reason);
+    }
+
+    public function test_on_a_hosted_site_the_client_sees_every_entry_but_cannot_turn_support_off(): void
+    {
+        config(['cms.support_access.client_can_disable' => false]);
+        // Off before the site moved to RügerTek hosting: the switch no longer applies.
+        DB::table('support_access_changes')->insert(['allowed' => false, 'user_id' => null, 'user_name' => 'Dueña', 'ip' => null, 'changed_at' => now()]);
+        $this->enterAsSupport();
+        $this->post(route('admin.support.exit'));
+
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($admin)->get(route('admin.support-activity.index'))->assertOk()
+            ->assertSee('data-support-access-managed', false)
+            ->assertSee('ana@rugertek.com')
+            ->assertDontSee(route('admin.support-activity.access'), false);
+        $this->actingAs($admin)->post(route('admin.support-activity.access'), ['allowed' => 0, 'confirm' => 1])->assertForbidden();
+        $this->assertSame(1, DB::table('support_access_changes')->count());
+    }
+
+    public function test_a_development_key_in_production_turns_support_access_off(): void
+    {
+        $this->enterAsSupport();
+        (new \ReflectionProperty(SupportAccessKeys::class, 'devKeyWarned'))->setValue(null, false);
+        Log::spy();
+        $this->app['env'] = 'production';
+        config(['cms.support_access.dev_private_key' => 'cualquier-valor']);
+
+        $this->get(route('admin.dashboard'))->assertForbidden();
+        $this->assertSame('keys_removed', SupportSession::query()->sole()->end_reason);
+        $this->enter($this->pass())->assertNotFound();
+        Log::shouldHaveReceived('critical')->withArgs(fn (string $message): bool => str_contains($message, 'RUWEB_SUPPORT_DEV_PRIVATE_KEY'))->once();
+        $this->app['env'] = 'testing';
     }
 
     public function test_an_editor_cannot_change_the_switch(): void

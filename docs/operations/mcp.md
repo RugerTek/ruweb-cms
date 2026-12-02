@@ -279,7 +279,7 @@ client's administrators), and support accounts cannot use MCP keys at all.
   `subject_label`, `changed_fields` (the NAMES of the submitted fields; values are never recorded), `status` and a
   readable `summary`. With `session_id` it answers that session with every entry, page views included (bounded to 500,
   `entries_truncated`); an unknown id is `-32602`. `meta.retention_days` says how long records are kept;
-  `meta.access` (`allowed`, `changed_by`, `changed_at`) whether the site currently allows support access.
+  `meta.access` (`allowed`, `client_can_disable`, `changed_by`, `changed_at`) whether the site currently allows support access and whether its administrators may turn it off (false on sites RügerTek hosts).
 
 REST mirror: `GET /mcp/support-activity`.
 

@@ -14,9 +14,8 @@ return [
     'bar' => 'RügerTek support – :name (:email) — expires :time',
     'exit' => 'Leave support mode',
     'blocked_title' => 'Not available in support mode',
-    'credentials_blocked' => 'Support mode cannot create, invite, edit or delete users, nor create passwords, keys or tokens that keep working after the session, nor download or restore copies of the site (they carry the accounts and their passwords). Ask an administrator of the site to do it from their account.',
+    'credentials_blocked' => 'Support mode cannot create passwords, keys or tokens that keep working after the session, nor download, upload or restore copies of the site (they carry the accounts and their passwords). Ask an administrator of the site to do it from their account.',
     'blocked_back' => 'Back to the panel',
-    'users_blocked_notice' => 'Not available in support mode: you can see the users, but only an administrator of the site can create, change or delete them.',
     'use_console_title' => 'Support access starts from the console',
     'use_console_body' => 'This link no longer signs you in. Open the site from the RuWeb Cloud console with «Enter the admin».',
 
@@ -69,6 +68,7 @@ return [
         'changed_on' => 'Turned on by :name on :date.',
         'changed_off' => 'Turned off by :name on :date.',
         'only_client_admins' => 'Only an administrator of the site can change this; the support team cannot.',
+        'managed' => 'RügerTek manages this site, so support access is always on and cannot be turned off here. Every entry is recorded below, with who, when and why. To cut access, ask RügerTek.',
         'confirm_required' => 'Confirm the change to continue.',
         'confirm_off' => 'Turn RügerTek support access off? If someone from support is inside right now, their session closes at once.',
         'confirm_on' => 'Turn RügerTek support access on? They will be able to enter your panel to help you, and every entry is recorded here.',
@@ -104,6 +104,7 @@ return [
         'expired' => 'Time ran out',
         'replaced' => 'Another session started in the same browser',
         'disabled' => 'Support access was turned off',
+        'keys_removed' => 'RügerTek cut support access',
     ],
 
     'summary' => [
@@ -162,6 +163,7 @@ return [
             'payment_fail' => 'Marked :subject as failed',
             'payment_refund' => 'Recorded the refund of :subject',
             'payment_resolve' => 'Resolved :subject',
+            'password_reset' => 'Sent the password change link for :subject',
         ],
         'not_applied' => '(not applied, response :status)',
         'blocked' => '(not applied: not available in support mode)',
@@ -233,5 +235,17 @@ return [
         'connector' => 'the connector',
         'submission' => 'the received message',
         'mcp_api_key' => 'the MCP key',
+    ],
+
+    'users' => [
+        'created_by' => 'Created by RügerTek support (:email)',
+        'invite_note' => 'The new user gets an email to choose a password: in support mode nobody knows it.',
+        'email_locked' => 'Support mode cannot change a user\'s email: it is where the password reset links arrive.',
+        'send_reset' => 'Send a link to change the password',
+        'confirm_send_reset' => 'Send this user a link to their current email to change their password?',
+        'reset_sent' => 'Done: we sent :email a link to change the password.',
+        'welcome_set_password' => 'To sign in, choose your password with the button below. The link expires in :minutes minutes.',
+        'welcome_set_password_cta' => 'Choose my password',
+        'welcome_expired_link' => 'If the link expired, request a new one at :url with this same email.',
     ],
 ];

@@ -181,8 +181,11 @@ return [
         // Operators are identified by an email of exactly this domain.
         'operator_domain' => env('RUWEB_SUPPORT_OPERATOR_DOMAIN', 'rugertek.com'),
         // Development P-256 signing key (PKCS#8 PEM body) for `support:issue-pass`; honoured only with APP_ENV=local
-        // or testing.
+        // or testing. Set in production, it turns support access off (and logs a critical line) until removed.
         'dev_private_key' => env('RUWEB_SUPPORT_DEV_PRIVATE_KEY'),
+        // Whether the client's administrators may turn support access off (Admin > Actividad de soporte). True on
+        // self-hosted sites; false on sites RügerTek hosts and manages, where RügerTek cuts access by removing the key.
+        'client_can_disable' => (bool) env('RUWEB_SUPPORT_CLIENT_CAN_DISABLE', true),
         // Days support sessions and their activity are kept (`support:prune`, daily).
         'retention_days' => (int) env('RUWEB_SUPPORT_RETENTION_DAYS', 365),
         // Pass lifetime cap (exp - iat): the pass expires in seconds. Tolerated clock difference with the console on

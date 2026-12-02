@@ -6,11 +6,17 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Mail\UserWelcome;
+use App\Models\SupportSession;
 use App\Models\User;
+use App\Services\Security\RevokeCredentials;
+use App\Services\SupportAccess\SupportActivityRecorder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Throwable;
 
@@ -47,14 +53,33 @@ class UserController extends Controller
     public function store(StoreUserRequest $request): RedirectResponse
     {
         $data = $request->validated();
-        $plainPassword = $data['password'];
+        $support = $request->attributes->get('support_session');
+        $bySupport = $request->user()->isSupport();
+        // Created during support: a random password nobody sees, and the user chooses theirs through a reset link
+        // (docs/operations/support-access.md#users). Otherwise the administrator's password goes in the welcome email.
+        $plainPassword = $bySupport ? null : $data['password'];
+        if ($bySupport) {
+            $data['password'] = Str::password(64);
+        }
 
         $user = User::create($data);
         $user->forceFill(['email_verified_at' => now()])->save();
+        if ($bySupport) {
+            $user->forceFill([
+                'created_by_support_operator' => $support instanceof SupportSession ? $support->operator_email : $request->user()->email,
+                'created_by_support_session_id' => $support instanceof SupportSession ? $support->id : null,
+            ])->save();
+            // RecordSupportActivity names the created user in the support activity. On the request the middleware holds:
+            // the FormRequest is a copy.
+            request()->attributes->set(SupportActivityRecorder::SUBJECT_ATTRIBUTE, $user);
+        }
 
         $mailSent = true;
         try {
-            Mail::to($user->email)->send(new UserWelcome($user, $plainPassword));
+            $setPasswordUrl = $bySupport
+                ? route('admin.password.reset', ['token' => Password::broker()->createToken($user), 'email' => $user->email])
+                : null;
+            Mail::to($user->email)->send(new UserWelcome($user, $plainPassword, $setPasswordUrl));
         } catch (Throwable $e) {
             $mailSent = false;
             Log::warning('Welcome email failed for user '.$user->id.': '.$e->getMessage());
@@ -79,6 +104,10 @@ class UserController extends Controller
     {
         abort_if($user->isSupport(), 404);
         $data = $request->validated();
+        if ($request->user()->isSupport()) {
+            // UpdateUserRequest only lets the same address through (any case): it is stored exactly as it was.
+            $data['email'] = $user->email;
+        }
 
         if ($request->user()->is($user) && ($data['role'] ?? null) !== 'admin') {
             return redirect()
@@ -92,7 +121,7 @@ class UserController extends Controller
         }
 
         if ($request->user()->is($user) && ((isset($data['email']) && $data['email'] !== $user->email) || isset($data['password']))) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['email' => __('security.use_profile')]);
+            throw ValidationException::withMessages(['email' => __('security.use_profile')]);
         }
         $revoke = isset($data['password']) || ($data['email'] ?? $user->email) !== $user->email
             || ($data['role'] ?? $user->role) !== $user->role;
@@ -101,7 +130,7 @@ class UserController extends Controller
         }
         $user->fill($data);
         if ($revoke) {
-            app(\App\Services\Security\RevokeCredentials::class)->all($user);
+            app(RevokeCredentials::class)->all($user);
         } else {
             $user->save();
         }
@@ -109,6 +138,23 @@ class UserController extends Controller
         return redirect()
             ->route('admin.users.edit', $user)
             ->with('success', __('admin.user_updated'));
+    }
+
+    /**
+     * «Enviar enlace para cambiar la contraseña»: the standard reset link, to the user's current email. The way a
+     * support account helps someone who lost access without ever knowing their password; any administrator can use
+     * it (docs/operations/support-access.md#users).
+     */
+    public function sendPasswordReset(User $user): RedirectResponse
+    {
+        abort_if($user->isSupport(), 404);
+        $status = Password::sendResetLink(['email' => $user->email, fn ($query) => $query->where('is_support', false)]);
+
+        return redirect()
+            ->route('admin.users.edit', $user)
+            ->with($status === Password::ResetLinkSent ? 'success' : 'error', $status === Password::ResetLinkSent
+                ? __('support.users.reset_sent', ['email' => $user->email])
+                : __($status));
     }
 
     public function destroy(Request $request, User $user): RedirectResponse

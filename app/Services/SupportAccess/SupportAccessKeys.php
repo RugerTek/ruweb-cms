@@ -2,6 +2,7 @@
 
 namespace App\Services\SupportAccess;
 
+use Illuminate\Support\Facades\Log;
 use OpenSSLAsymmetricKey;
 
 /**
@@ -14,6 +15,12 @@ class SupportAccessKeys
 {
     /** Public keys honoured at once: the current one and the next one during a rotation. */
     public const MAX_PUBLIC_KEYS = 2;
+
+    /** end_reason of the support sessions closed because the feature went off (no key, or a development key in production). */
+    public const END_REASON = 'keys_removed';
+
+    /** One critical log line per process for a development key in production, not one per request. */
+    private static bool $devKeyWarned = false;
 
     /** DER prefix of a P-256 SubjectPublicKeyInfo (id-ecPublicKey, prime256v1); the uncompressed point follows. */
     private const P256_SPKI_PREFIX = '3059301306072a8648ce3d020106082a8648ce3d030107034200';
@@ -40,9 +47,30 @@ class SupportAccessKeys
         return $keys;
     }
 
+    /**
+     * Off without a valid key or audience, and in production while a development signing key is configured: a `.env`
+     * copied from development must not let its key open the production admin (docs/operations/support-access.md#keys).
+     * Turning it off also ends every open support session on its next request (EnforceSupportSession).
+     */
     public function enabled(): bool
     {
+        if (app()->environment('production') && $this->hasDevPrivateKey()) {
+            if (! self::$devKeyWarned) {
+                self::$devKeyWarned = true;
+                Log::critical('RügerTek support access is off: RUWEB_SUPPORT_DEV_PRIVATE_KEY is set in production. Remove it from .env.');
+            }
+
+            return false;
+        }
+
         return $this->publicKeys() !== [] && $this->audience() !== null;
+    }
+
+    private function hasDevPrivateKey(): bool
+    {
+        $raw = config('cms.support_access.dev_private_key');
+
+        return is_string($raw) && trim($raw) !== '';
     }
 
     /** `scheme://host[:port]` of APP_URL, lowercase; null when APP_URL is not an absolute http(s) URL. */

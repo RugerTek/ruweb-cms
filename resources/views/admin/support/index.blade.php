@@ -15,13 +15,18 @@
             <h2 class="text-sm font-semibold text-white">{{ __('support.access.title') }}</h2>
             <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium {{ $access['allowed'] ? 'bg-emerald-500/10 text-emerald-400' : 'bg-gray-500/10 text-gray-400' }}">{{ $access['allowed'] ? __('support.access.on') : __('support.access.off') }}</span>
         </div>
-        <p class="text-xs text-gray-500 mt-1 max-w-3xl">{{ $access['allowed'] ? __('support.access.help_on') : __('support.access.help_off') }}</p>
-        @if ($access['changed_at'])
-            <p class="text-xs text-gray-600 mt-1">{{ __($access['allowed'] ? 'support.access.changed_on' : 'support.access.changed_off', ['name' => $access['changed_by'], 'date' => $access['changed_at']->timezone(config('app.timezone'))->format('d/m/Y H:i')]) }}</p>
+        @if ($access['client_can_disable'])
+            <p class="text-xs text-gray-500 mt-1 max-w-3xl">{{ $access['allowed'] ? __('support.access.help_on') : __('support.access.help_off') }}</p>
+            @if ($access['changed_at'])
+                <p class="text-xs text-gray-600 mt-1">{{ __($access['allowed'] ? 'support.access.changed_on' : 'support.access.changed_off', ['name' => $access['changed_by'], 'date' => $access['changed_at']->timezone(config('app.timezone'))->format('d/m/Y H:i')]) }}</p>
+            @endif
+            @unless ($canChangeAccess)
+                <p class="text-xs text-amber-400/80 mt-1">{{ __('support.access.only_client_admins') }}</p>
+            @endunless
+        @else
+            {{-- Site hosted and managed by RügerTek: the client sees every entry below but cannot turn access off. --}}
+            <p class="text-xs text-gray-500 mt-1 max-w-3xl" data-support-access-managed>{{ __('support.access.managed') }}</p>
         @endif
-        @unless ($canChangeAccess)
-            <p class="text-xs text-amber-400/80 mt-1">{{ __('support.access.only_client_admins') }}</p>
-        @endunless
         @error('confirm')<p class="text-xs text-red-400 mt-1">{{ $message }}</p>@enderror
     </div>
     @if ($canChangeAccess)

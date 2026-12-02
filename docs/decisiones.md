@@ -1,0 +1,43 @@
+# Registro de decisiones de ruweb-cms
+
+Qué se decidió, por qué y quién lo decidió para el motor de las webs. Lo más nuevo va arriba. Las decisiones de la consola y de la operación de RuWeb están en [ruweb-cloud/docs/decisiones.md](https://github.com/RugerTek/ruweb-cloud/blob/main/docs/decisiones.md); acá van las que se aplican en este repo.
+
+**Cómo se usa:**
+- Toda decisión entra acá **el mismo día**, en el mismo PR que la aplica o en uno de solo docs.
+- Antes de cambiar algo que choca con una entrada, se habla con quien la tomó. Si cambia, la entrada vieja no se borra: se marca **Reemplazada por** con la fecha de la nueva.
+- Cada entrada dice qué, por qué, quién decidió y dónde se aplica (PR o archivo).
+
+---
+
+## 1-dic-2026
+
+### Soporte maneja los usuarios del cliente, pero nunca conoce una contraseña
+- **Qué:**
+  - El operador de soporte entra como administrador completo y puede crear usuarios, cambiarles el nombre o el rol y borrarlos.
+  - Un usuario creado desde soporte no lleva contraseña: le llega a su correo un enlace para elegirla, y queda a nombre del operador y de la sesión de soporte que lo crearon (el cliente lo ve en Usuarios).
+  - Sobre usuarios existentes, soporte no fija contraseñas ni cambia el correo. Puede mandarle el enlace de reseteo a su correo actual.
+- **Por qué:** con el servicio administrado RügerTek opera las webs y no puede depender del cliente para eso. Pero un administrador con una contraseña que conoce el operador es una puerta que no vence, no figura como soporte y sigue andando si esa persona deja RügerTek o le roban la sesión.
+- **Reemplaza:** el bloqueo de crear, editar y borrar usuarios en modo soporte de la 1.7.0.
+- **Decidió:** Fabri, sobre la revisión de seguridad de ruweb-cms#2. Ver [la entrada de ruweb-cloud](https://github.com/RugerTek/ruweb-cloud/blob/main/docs/decisiones.md#soporte-nunca-conoce-una-contrase%C3%B1a).
+- **Dónde:** ruweb-cms#6 (`UserController`, `StoreUserRequest`, `UpdateUserRequest`, `docs/operations/support-access.md#users`).
+
+### El registro de soporte no viaja en las copias, y soporte no baja, sube ni restaura copias
+- **Qué:**
+  - Las tablas `support_*` quedan afuera de las copias del sitio y una restauración no las reescribe.
+  - En modo soporte no se puede descargar, subir ni restaurar una copia.
+  - El interruptor de acceso se lee por `id`, no por fecha.
+- **Por qué:**
+  - El registro es nuestra prueba si un cliente dice que le rompimos algo: una copia editada a mano no lo puede borrar ni dejar el interruptor trabado.
+  - Una copia trae las contraseñas cifradas de los usuarios: si soporte no conoce contraseñas, tampoco se lleva los hashes ni trae un administrador con una contraseña conocida.
+- **Decidió:** Fabri (afuera de las copias, sin subir ni bajar); Rubén sumó la restauración en la 1.7.0. Ver [la entrada de ruweb-cloud](https://github.com/RugerTek/ruweb-cloud/blob/main/docs/decisiones.md#el-registro-de-soporte-no-viaja-en-las-copias-de-seguridad-y-soporte-no-sube-ni-baja-copias).
+- **Dónde:** ruweb-cms#2 (`SnapshotService`, `EnforceSupportSession::BLOCKED_ROUTES`) y ruweb-cms#6 (`SupportAccessSwitch`).
+
+### En las webs que hostea RügerTek, el cliente no puede apagar el acceso de soporte
+- **Qué:**
+  - Con `RUWEB_SUPPORT_CLIENT_CAN_DISABLE=false` el cliente sigue viendo quién entró, cuándo y por qué, pero no tiene el interruptor.
+  - Solo RügerTek corta el acceso, sacando la clave pública del sitio (`RUWEB_SUPPORT_PUBLIC_KEYS`). Eso cierra en el acto las sesiones abiertas.
+  - En las webs autohosteadas (el valor por defecto) el cliente conserva el interruptor.
+- **Por qué:** "no está bueno que el cliente nos bloquee a nosotros mismos" (Fabri). En una autohosteada el servidor es del cliente y la decisión también.
+- **Reemplaza:** lo dicho a Rubén el 26-nov ("cada web lo puede apagar").
+- **Decidió:** Fabri. Ver [la entrada de ruweb-cloud](https://github.com/RugerTek/ruweb-cloud/blob/main/docs/decisiones.md#en-las-webs-que-hostea-r%C3%BCgertek-el-cliente-no-puede-apagar-el-acceso-de-soporte).
+- **Dónde:** ruweb-cms#6 (`SupportAccessSwitch`, `SupportAccessKeys`, `config/cms.php`).

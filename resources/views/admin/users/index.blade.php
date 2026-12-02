@@ -9,19 +9,13 @@
         <p class="text-sm text-gray-500 mt-0.5">{{ __('admin.users_subtitle') }}</p>
     </div>
 
-    @unless (auth()->user()->isSupport())
     <a href="{{ route('admin.users.create') }}" class="inline-flex items-center gap-2 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium rounded-md transition-colors">
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
         </svg>
         {{ __('admin.new_user') }}
     </a>
-    @endunless
 </div>
-
-@if (auth()->user()->isSupport())
-    <p class="mb-6 rounded-md bg-amber-500/10 ring-1 ring-amber-500/30 px-3 py-2 text-sm text-amber-200" data-support-users-blocked>{{ __('support.users_blocked_notice') }}</p>
-@endif
 
 <div class="mb-6">
     <form method="GET" class="flex gap-2">
@@ -45,11 +39,9 @@
         </svg>
         <p class="text-sm font-medium text-gray-500">{{ __('admin.no_users_yet') }}</p>
         <p class="text-sm text-gray-600 mt-1">{{ __('admin.no_users_hint') }}</p>
-        @unless (auth()->user()->isSupport())
         <a href="{{ route('admin.users.create') }}" class="mt-4 inline-flex items-center gap-2 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium rounded-md transition-colors">
             {{ __('admin.new_user') }}
         </a>
-        @endunless
     </div>
 @else
     <div class="bg-[#141414] ring-1 ring-white/[0.06] rounded-xl overflow-hidden">
@@ -72,6 +64,9 @@
                             @if($user->username)
                                 <p class="text-xs text-gray-500 mt-0.5">{{ $user->username }}</p>
                             @endif
+                            @if($user->created_by_support_operator)
+                                <p class="text-xs text-amber-400/80 mt-0.5" data-created-by-support>{{ __('support.users.created_by', ['email' => $user->created_by_support_operator]) }}</p>
+                            @endif
                         </td>
                         <td class="px-4 py-3 hidden sm:table-cell">
                             <span class="text-sm text-gray-400">{{ $user->email }}</span>
@@ -93,7 +88,7 @@
                                     </svg>
                                 </a>
 
-                                @if (! auth()->user()->is($user) && ! auth()->user()->isSupport())
+                                @if (! auth()->user()->is($user))
                                     <form method="POST" action="{{ route('admin.users.destroy', $user) }}" onsubmit="return confirm('{{ __('admin.confirm_delete_user') }}')">
                                         @csrf
                                         @method('DELETE')
