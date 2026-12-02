@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\McpSupportActivityController;
 use App\Http\Middleware\EnforceSupportSession;
 use App\Http\Middleware\RecordSupportActivity;
 use App\Mcp\ToolRegistry;
@@ -773,6 +774,67 @@ class SupportAccessTest extends TestCase
         $this->actingAs($admin)->get(route('admin.support-activity.show', SupportSession::query()->sole()->id))->assertOk()->assertSee('Se desactivó el acceso de soporte', false);
     }
 
+    public function test_a_session_whose_time_already_ran_out_is_closed_as_expired_not_as_disabled_or_logout(): void
+    {
+        $this->enterAsSupport(ttl: 600);
+        $this->travel(20)->minutes();
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->actingAs($admin)->post(route('admin.support-activity.access'), ['allowed' => 0, 'confirm' => 1])
+            ->assertSessionHas('success', trans_choice('support.access.turned_off', 0, ['count' => 0], 'es'));
+
+        $session = SupportSession::query()->sole();
+        $this->assertSame('expired', $session->end_reason);
+        $this->assertTrue($session->ended_at->equalTo($session->expires_at));
+        $this->assertSame(10, $session->durationMinutes());
+
+        // The same when a new pass opens in the browser after the old session's time ran out: not «replaced».
+        $this->post(route('admin.support-activity.access'), ['allowed' => 1, 'confirm' => 1]);
+        $this->post(route('admin.logout'));
+        $this->enterAsSupport(ttl: 600);
+        $this->travel(20)->minutes();
+        $this->enterAsSupport(ttl: 600);
+        [$old, $new] = SupportSession::query()->orderBy('id')->get()->slice(1)->values()->all();
+        $this->assertSame('expired', $old->end_reason);
+        $this->assertTrue($old->ended_at->equalTo($old->expires_at));
+        $this->assertNull($new->ended_at);
+    }
+
+    public function test_a_write_the_form_rejected_is_recorded_as_not_applied(): void
+    {
+        $this->enterAsSupport();
+
+        $this->put(route('admin.analytics.update'), ['meta_pixel_id' => 'no-es-un-numero'])->assertRedirect()->assertSessionHasErrors('meta_pixel_id');
+        // Right after: the earlier errors are still in the session, but this request flashed none.
+        $this->put(route('admin.analytics.update'), ['meta_pixel_id' => '123456'])->assertRedirect()->assertSessionHasNoErrors();
+
+        [$rejected, $saved] = SupportAudit::query()->orderBy('id')->get()->all();
+        $summary = app(SupportActivitySummary::class);
+        $this->assertSame(422, $rejected->status);
+        $this->assertStringEndsWith(__('support.summary.not_applied', ['status' => 422], 'es'), $summary->describe($rejected));
+        $this->assertSame(302, $saved->status);
+        $this->assertSame(__('support.summary.screens.analytics', [], 'es'), $summary->describe($saved));
+    }
+
+    public function test_truncation_is_reported_only_past_the_limit(): void
+    {
+        $this->enterAsSupport();
+        $this->post(route('admin.support.exit'));
+        $session = SupportSession::query()->sole();
+        $row = fn (int $i) => ['session_id' => $session->id, 'at' => now(), 'method' => 'GET', 'route_name' => 'admin.dashboard', 'path' => '/admin', 'status' => 200];
+        DB::table('support_audit')->insert(array_map($row, range(1, McpSupportActivityController::ENTRIES_MAX - DB::table('support_audit')->count())));
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->withToken(McpApiKey::issue($admin, 'Read', 'read-only', null));
+
+        $this->getJson('/mcp/support-activity?session_id='.$session->id)->assertOk()
+            ->assertJsonCount(McpSupportActivityController::ENTRIES_MAX, 'data.entries')
+            ->assertJsonPath('data.entries_truncated', false);
+        DB::table('support_audit')->insert($row(0));
+        $this->getJson('/mcp/support-activity?session_id='.$session->id)->assertOk()
+            ->assertJsonCount(McpSupportActivityController::ENTRIES_MAX, 'data.entries')
+            ->assertJsonPath('data.entries_truncated', true);
+    }
+
     public function test_a_support_account_cannot_change_the_switch(): void
     {
         $this->enterAsSupport();
@@ -808,6 +870,9 @@ class SupportAccessTest extends TestCase
             'MCP key' => ['POST', 'admin.claude-mcp.api-key.generate', [], ['name' => 'Para después', 'scope' => 'full']],
             'new feed token' => ['POST', 'admin.connectors.rotate', ['connector' => 'meta'], []],
             'preview link of a draft' => ['POST', 'admin.editorial.share', ['type' => 'pages', 'id' => 1], ['hours' => 168]],
+            'download a snapshot (every password hash)' => ['POST', 'admin.developer-tools.download', [], []],
+            'upload a snapshot' => ['POST', 'admin.developer-tools.upload', [], []],
+            'restore a snapshot (its users and passwords)' => ['POST', 'admin.developer-tools.restore', ['token' => str_repeat('a', 40)], []],
         ];
     }
 
@@ -1025,9 +1090,15 @@ class SupportAccessTest extends TestCase
         // What happened after the archive was taken survives restoring it: a restore cannot erase the record.
         $this->get(route('admin.pages.index'))->assertOk();
         $before = DB::table('support_audit')->count();
+        $admin = User::factory()->create(['role' => 'admin']);
+        DB::table('support_notice_dismissals')->insert(['user_id' => $admin->id, 'dismissed_at' => now()]);
         app(SnapshotService::class)->restore($archive);
         $this->assertSame($before, DB::table('support_audit')->count());
         $this->assertSame(1, DB::table('support_sessions')->count());
+        // Restored users may reuse those ids: the record keeps the operator's name, not who the id now belongs to.
+        $this->assertNull(DB::table('support_sessions')->value('user_id'));
+        $this->assertSame('ana@rugertek.com', DB::table('support_sessions')->value('operator_email'));
+        $this->assertSame(0, DB::table('support_notice_dismissals')->count());
     }
 
     public function test_the_signature_algorithm_is_fixed(): void

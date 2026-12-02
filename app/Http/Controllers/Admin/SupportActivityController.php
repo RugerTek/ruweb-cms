@@ -36,7 +36,8 @@ class SupportActivityController extends Controller
             ])
             ->orderByDesc('started_at')->orderByDesc('id')
             ->paginate(20);
-        $sessions->load(['audits' => fn ($query) => $query->whereNotIn('method', ['GET', 'HEAD'])->orderBy('at')->orderBy('id')]);
+        // Only the preview of each session; `changes_count` says how many more there are.
+        $sessions->load(['audits' => fn ($query) => $query->whereNotIn('method', ['GET', 'HEAD'])->orderBy('at')->orderBy('id')->limit(self::CHANGES_PREVIEW)]);
 
         return view('admin.support.index', [
             'sessions' => $sessions,
@@ -50,10 +51,12 @@ class SupportActivityController extends Controller
     public function show(int $supportSession, SupportActivitySummary $summary): View
     {
         $session = SupportSession::query()->findOrFail($supportSession);
+        $entries = $session->audits()->orderBy('at')->orderBy('id')->limit(self::DETAIL_LIMIT + 1)->get();
 
         return view('admin.support.show', [
             'session' => $session,
-            'entries' => $session->audits()->orderBy('at')->orderBy('id')->limit(self::DETAIL_LIMIT)->get(),
+            'entries' => $entries->take(self::DETAIL_LIMIT),
+            'entriesTruncated' => $entries->count() > self::DETAIL_LIMIT,
             'summary' => $summary,
         ]);
     }

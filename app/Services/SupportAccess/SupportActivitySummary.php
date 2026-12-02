@@ -40,6 +40,9 @@ class SupportActivitySummary
         'admin.two-factor.disable' => 'two_factor',
         'admin.two-factor.recovery' => 'two_factor_recovery',
         'admin.claude-mcp.api-key.generate' => 'mcp_key',
+        'admin.developer-tools.download' => 'snapshot_download',
+        'admin.developer-tools.upload' => 'snapshot_upload',
+        'admin.developer-tools.restore' => 'snapshot_restore',
         'admin.support.exit' => 'exit',
     ];
 

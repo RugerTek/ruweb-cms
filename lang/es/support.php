@@ -14,7 +14,7 @@ return [
     'bar' => 'Soporte RügerTek – :name (:email) — vence :time',
     'exit' => 'Salir del modo soporte',
     'blocked_title' => 'No disponible en modo soporte',
-    'credentials_blocked' => 'En modo soporte no se pueden crear, invitar, editar ni borrar usuarios, ni crear contraseñas, claves o tokens que sigan sirviendo después de la sesión. Pedile al administrador del sitio que lo haga desde su cuenta.',
+    'credentials_blocked' => 'En modo soporte no se pueden crear, invitar, editar ni borrar usuarios, ni crear contraseñas, claves o tokens que sigan sirviendo después de la sesión, ni descargar o restaurar copias del sitio (llevan las cuentas y sus contraseñas). Pedile al administrador del sitio que lo haga desde su cuenta.',
     'blocked_back' => 'Volver al panel',
     'users_blocked_notice' => 'No disponible en modo soporte: podés ver los usuarios, pero solo un administrador del sitio puede crearlos, cambiarlos o borrarlos.',
     'use_console_title' => 'El acceso de soporte se inicia desde la consola',
@@ -193,6 +193,9 @@ return [
             'two_factor' => 'Cambió la verificación en dos pasos de su usuario',
             'two_factor_recovery' => 'Generó códigos de recuperación de su usuario',
             'mcp_key' => 'Creó una clave para asistentes de IA (MCP)',
+            'snapshot_download' => 'Descargó una copia del sitio',
+            'snapshot_upload' => 'Subió una copia del sitio para restaurarla',
+            'snapshot_restore' => 'Restauró una copia del sitio',
         ],
     ],
 

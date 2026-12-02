@@ -39,11 +39,11 @@ class McpSupportActivityController extends Controller
 
         if (isset($validated['session_id'])) {
             $session = SupportSession::query()->findOrFail($validated['session_id']);
-            $entries = $session->audits()->orderBy('at')->orderBy('id')->limit(self::ENTRIES_MAX)->get();
+            $entries = $session->audits()->orderBy('at')->orderBy('id')->limit(self::ENTRIES_MAX + 1)->get();
 
             return response()->json(['data' => $this->session($session) + [
-                'entries' => $entries->map(fn (SupportAudit $audit) => $this->entry($audit))->values()->all(),
-                'entries_truncated' => $entries->count() >= self::ENTRIES_MAX,
+                'entries' => $entries->take(self::ENTRIES_MAX)->map(fn (SupportAudit $audit) => $this->entry($audit))->values()->all(),
+                'entries_truncated' => $entries->count() > self::ENTRIES_MAX,
             ]]);
         }
 

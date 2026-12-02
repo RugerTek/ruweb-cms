@@ -64,7 +64,14 @@ class SupportAccessSwitch
                 'changed_at' => $now,
             ]);
 
-            return $allowed ? 0 : SupportSession::query()->whereNull('ended_at')
+            if ($allowed) {
+                return 0;
+            }
+            // A session whose time ran out with no later request is still open in the table: it expired, at its expiry.
+            SupportSession::query()->whereNull('ended_at')->where('expires_at', '<=', $now)
+                ->update(['ended_at' => DB::raw('expires_at'), 'end_reason' => 'expired']);
+
+            return SupportSession::query()->whereNull('ended_at')
                 ->update(['ended_at' => $now, 'end_reason' => self::END_REASON]);
         });
         $this->latest = false;

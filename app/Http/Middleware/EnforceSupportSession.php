@@ -43,6 +43,11 @@ class EnforceSupportSession
         'admin.claude-mcp.api-key.generate',
         'admin.connectors.rotate',
         'admin.editorial.share',
+        // Site snapshots carry every account with its password hash: a download takes them away, and an upload and
+        // restore can bring back an administrator whose password the operator knows.
+        'admin.developer-tools.download',
+        'admin.developer-tools.upload',
+        'admin.developer-tools.restore',
     ];
 
     public function __construct(private readonly SupportSessions $sessions, private readonly SupportActivityRecorder $recorder, private readonly SupportAccessSwitch $switch) {}
@@ -70,9 +75,13 @@ class EnforceSupportSession
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
-            return $expired
-                ? response()->view('support.ended', ['disabled' => ! $this->switch->allowed()], 403)
-                : response()->view('errors.404', [], 404);
+            if (! $expired) {
+                return response()->view('errors.404', [], 404);
+            }
+            $disabled = ! $this->switch->allowed();
+
+            // Answered before `admin.locale` runs: render it in the admin's language all the same.
+            return app(SetAdminLocale::class)->handle($request, fn (): Response => response()->view('support.ended', ['disabled' => $disabled], 403));
         }
 
         $request->attributes->set('support_session', $support);

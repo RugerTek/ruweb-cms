@@ -242,6 +242,7 @@ disponible en modo soporte)».
 | MCP/API keys | `admin.claude-mcp.api-key.generate` |
 | A new feed token (a new secret feed URL) | `admin.connectors.rotate` |
 | A preview link of a draft (works without signing in for up to 7 days) | `admin.editorial.share` |
+| Site snapshots: a download carries every account's password hash, and an upload and restore can bring back an administrator whose password the operator knows | `admin.developer-tools.download`, `admin.developer-tools.upload`, `admin.developer-tools.restore` |
 
 Seeing stays allowed. Support can open the users list and a user's form, with the notice «No disponible en modo
 soporte»; the list hides «Nuevo usuario» and delete. Revoking MCP keys or preview links stays allowed, because it removes
@@ -294,8 +295,11 @@ with the connector of their route name, and the activity screen tells Odoo, orde
 
 The record is not part of snapshots: `support_sessions`, `support_audit`, `support_pass_jtis`,
 `support_access_changes` and `support_notice_dismissals` are never exported and a restore never rewrites them, so
-restoring an archive (from Developer tools, by anyone, a support session included) cannot erase or forge the record or
-the switch.
+restoring an archive (from Developer tools, by anyone; a support session cannot restore at all) cannot erase or forge
+the record or the switch. When the archive restores `users`, the record only loses the user ids it pointed at (they may
+now belong to someone else): `user_id` becomes null in `support_sessions` and `support_access_changes`, as when a user
+is deleted, and `support_notice_dismissals` is emptied, so every administrator sees the notice again. Operator and
+administrator names stay on the rows.
 
 ## Retention
 

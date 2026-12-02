@@ -32,9 +32,25 @@ class RecordSupportActivity
 
             throw $exception;
         }
-        $this->recorder->record($request, $support, $response->getStatusCode());
+        $this->recorder->record($request, $support, $this->status($request, $response));
 
         return $response;
+    }
+
+    /**
+     * The response status, except that a redirect back with validation errors (a FormRequest or `withErrors` flashed
+     * the `errors` bag in this request) is recorded as 422: nothing was saved, and the client must not read it as a
+     * change that was applied.
+     */
+    private function status(Request $request, Response $response): int
+    {
+        $status = $response->getStatusCode();
+        if ($status >= 300 && $status < 400 && $request->hasSession()
+            && in_array('errors', (array) $request->session()->get('_flash.new', []), true)) {
+            return 422;
+        }
+
+        return $status;
     }
 
     private function recordable(Request $request): bool

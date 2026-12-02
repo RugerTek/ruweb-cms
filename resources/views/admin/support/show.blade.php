@@ -79,7 +79,7 @@
             </tbody>
         </table>
     </div>
-    @if ($entries->count() >= \App\Http\Controllers\Admin\SupportActivityController::DETAIL_LIMIT)
+    @if ($entriesTruncated)
         <p class="text-xs text-gray-500 mt-2">{{ __('support.detail_limit_note', ['count' => \App\Http\Controllers\Admin\SupportActivityController::DETAIL_LIMIT]) }}</p>
     @endif
 @endif

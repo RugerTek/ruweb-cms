@@ -78,12 +78,12 @@
                             <p class="text-xs text-gray-500">{{ trans_choice('support.changes_count', $session->changes_count, ['count' => $session->changes_count]) }} · {{ trans_choice('support.views_count', $session->views_count, ['count' => $session->views_count]) }}</p>
                             @if ($session->audits->isNotEmpty())
                                 <ul class="mt-1 space-y-0.5">
-                                    @foreach ($session->audits->take(\App\Http\Controllers\Admin\SupportActivityController::CHANGES_PREVIEW) as $audit)
+                                    @foreach ($session->audits as $audit)
                                         <li class="text-sm text-gray-300">{{ $summary->describe($audit) }}</li>
                                     @endforeach
                                 </ul>
-                                @if ($session->audits->count() > \App\Http\Controllers\Admin\SupportActivityController::CHANGES_PREVIEW)
-                                    <p class="text-xs text-gray-500 mt-1">{{ __('support.more_changes', ['count' => $session->audits->count() - \App\Http\Controllers\Admin\SupportActivityController::CHANGES_PREVIEW]) }}</p>
+                                @if ($session->changes_count > $session->audits->count())
+                                    <p class="text-xs text-gray-500 mt-1">{{ __('support.more_changes', ['count' => $session->changes_count - $session->audits->count()]) }}</p>
                                 @endif
                             @endif
                             <a href="{{ route('admin.support-activity.show', $session->id) }}" class="inline-block mt-1 text-xs text-sky-400 hover:text-sky-300">{{ __('support.view_detail') }}</a>

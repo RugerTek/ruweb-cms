@@ -14,7 +14,7 @@ return [
     'bar' => 'RügerTek support – :name (:email) — expires :time',
     'exit' => 'Leave support mode',
     'blocked_title' => 'Not available in support mode',
-    'credentials_blocked' => 'Support mode cannot create, invite, edit or delete users, nor create passwords, keys or tokens that keep working after the session. Ask an administrator of the site to do it from their account.',
+    'credentials_blocked' => 'Support mode cannot create, invite, edit or delete users, nor create passwords, keys or tokens that keep working after the session, nor download or restore copies of the site (they carry the accounts and their passwords). Ask an administrator of the site to do it from their account.',
     'blocked_back' => 'Back to the panel',
     'users_blocked_notice' => 'Not available in support mode: you can see the users, but only an administrator of the site can create, change or delete them.',
     'use_console_title' => 'Support access starts from the console',
@@ -193,6 +193,9 @@ return [
             'two_factor' => 'Changed the two-factor authentication of its user',
             'two_factor_recovery' => 'Generated recovery codes for its user',
             'mcp_key' => 'Created a key for AI assistants (MCP)',
+            'snapshot_download' => 'Downloaded a copy of the site',
+            'snapshot_upload' => 'Uploaded a copy of the site to restore',
+            'snapshot_restore' => 'Restored a copy of the site',
         ],
     ],
 

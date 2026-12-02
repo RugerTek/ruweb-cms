@@ -4,6 +4,7 @@ namespace App\Services\SupportAccess;
 
 use App\Models\SupportSession;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,18 @@ class SupportSessions
      */
     public function resolveOperator(SupportPass $pass): User
     {
+        try {
+            // Retried on a deadlock: two first entries of the same operator both lock the missing row.
+            return $this->resolveOperatorOnce($pass, attempts: 3);
+        } catch (UniqueConstraintViolationException) {
+            // Two first entries at once: the other one created the support account first, so this one reuses it.
+            return $this->resolveOperatorOnce($pass, attempts: 1);
+        }
+    }
+
+    /** @throws SupportOperatorConflict */
+    private function resolveOperatorOnce(SupportPass $pass, int $attempts): User
+    {
         return DB::transaction(function () use ($pass): User {
             $user = User::query()->where('email', $pass->email)->lockForUpdate()->first();
             if ($user !== null && ! $user->is_support) {
@@ -50,7 +63,7 @@ class SupportSessions
             ])->save();
 
             return $user;
-        });
+        }, $attempts);
     }
 
     public function start(User $user, SupportPass $pass, Request $request): SupportSession
@@ -114,8 +127,10 @@ class SupportSessions
             return;
         }
         $support = SupportSession::query()->whereKey((int) $id)->where('user_id', $user->id)->whereNull('ended_at')->first();
-        if ($support !== null) {
-            $this->end($support, $reason);
+        if ($support === null) {
+            return;
         }
+        // Its time already ran out (no request since): it expired then, whatever ends the browser session now.
+        $support->isActive() ? $this->end($support, $reason) : $this->end($support, 'expired', $support->expires_at);
     }
 }
