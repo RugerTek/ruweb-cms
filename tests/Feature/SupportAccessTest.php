@@ -868,7 +868,6 @@ class SupportAccessTest extends TestCase
             'preview link of a draft' => ['POST', 'admin.editorial.share', ['type' => 'pages', 'id' => 1], ['hours' => 168]],
             'download a snapshot (every password hash)' => ['POST', 'admin.developer-tools.download', [], []],
             'upload a snapshot' => ['POST', 'admin.developer-tools.upload', [], []],
-            'restore a snapshot (its users and passwords)' => ['POST', 'admin.developer-tools.restore', ['token' => str_repeat('a', 40)], []],
         ];
     }
 
@@ -897,6 +896,27 @@ class SupportAccessTest extends TestCase
         $this->assertStringEndsWith(__('support.summary.blocked', [], 'es'), $line);
         // In words, not «PUT /admin/profile/information» (seen in the browser test of 2026-12-01).
         $this->assertDoesNotMatchRegularExpression('/^(GET|POST|PUT|PATCH|DELETE) \//', $line);
+    }
+
+    public function test_only_a_management_pass_restores_a_snapshot_in_support_mode(): void
+    {
+        $restore = route('admin.developer-tools.restore', ['token' => str_repeat('a', 40)]);
+        $this->assertContains('admin.developer-tools.restore', EnforceSupportSession::MANAGEMENT_ROUTES);
+        $this->assertNotContains('admin.developer-tools.restore', EnforceSupportSession::BLOCKED_ROUTES);
+
+        // Operación: the blocked page, recorded as a 403.
+        $this->enterAsSupport();
+        $this->post($restore)->assertForbidden()->assertSee(__('support.credentials_blocked', [], 'es'));
+        $this->assertSame(403, SupportAudit::query()->where('route_name', 'admin.developer-tools.restore')->sole()->status);
+        $this->post(route('admin.support.exit'));
+
+        // Gerencia: reaches the controller (here, no archive is pending under that token) and is recorded.
+        $this->enter($this->pass(role: 'gerencia'))->assertRedirect(route('admin.dashboard'));
+        $this->assertSame('gerencia', SupportSession::query()->latest('id')->firstOrFail()->role);
+        $this->post($restore)->assertRedirect()->assertSessionHas('error', __('admin.snapshot_pending_missing'));
+        $attempts = SupportAudit::query()->where('route_name', 'admin.developer-tools.restore')->orderBy('id')->pluck('status')->all();
+        $this->assertSame(403, $attempts[0]);
+        $this->assertNotSame(403, $attempts[1]);
     }
 
     public function test_support_creates_a_user_by_invitation_and_never_knows_the_password(): void

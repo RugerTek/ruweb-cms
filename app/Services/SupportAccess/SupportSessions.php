@@ -21,6 +21,9 @@ class SupportSessions
     /** Name prefix of every support account, so the history reads «Soporte RügerTek – Ana». */
     public const NAME_PREFIX = 'Soporte RügerTek – ';
 
+    /** Pass role of RügerTek management: the only one that may restore a snapshot in support mode. */
+    public const MANAGEMENT_ROLE = 'gerencia';
+
     /**
      * The operator's support account, created on the first entry. An ordinary user with the same email is never
      * reused or converted.

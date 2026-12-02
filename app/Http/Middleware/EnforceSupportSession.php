@@ -41,10 +41,17 @@ class EnforceSupportSession
         'admin.claude-mcp.api-key.generate',
         'admin.connectors.rotate',
         'admin.editorial.share',
-        // Site snapshots carry every account with its password hash: a download takes them away, and an upload and
-        // restore can bring back an administrator whose password the operator knows.
+        // Site snapshots carry every account with its password hash: a download takes them away, and an upload can
+        // bring in an administrator whose password the operator knows.
         'admin.developer-tools.download',
         'admin.developer-tools.upload',
+    ];
+
+    /**
+     * Routes only a RügerTek management pass (role `gerencia`) reaches in support mode. Restoring an archive the
+     * client uploaded rewrites the whole site, so it stays with management (decided 2026-12-02, docs/decisiones.md).
+     */
+    public const MANAGEMENT_ROUTES = [
         'admin.developer-tools.restore',
     ];
 
@@ -95,7 +102,9 @@ class EnforceSupportSession
         $request->attributes->set('support_session', $support);
         View::share('supportSession', $support);
 
-        if (in_array($request->route()?->getName(), self::BLOCKED_ROUTES, true)) {
+        $route = $request->route()?->getName();
+        if (in_array($route, self::BLOCKED_ROUTES, true)
+            || (in_array($route, self::MANAGEMENT_ROUTES, true) && $support->role !== SupportSessions::MANAGEMENT_ROLE)) {
             // Recorded like any other write (a blocked GET too): the attempt is part of what the client may want to see.
             $this->recorder->record($request, $support, 403);
 

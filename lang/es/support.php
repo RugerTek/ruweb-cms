@@ -14,7 +14,7 @@ return [
     'bar' => 'Soporte RügerTek – :name (:email) — vence :time',
     'exit' => 'Salir del modo soporte',
     'blocked_title' => 'No disponible en modo soporte',
-    'credentials_blocked' => 'En modo soporte no se pueden crear contraseñas, claves o tokens que sigan sirviendo después de la sesión, ni descargar, subir o restaurar copias del sitio (llevan las cuentas y sus contraseñas). Pedile al administrador del sitio que lo haga desde su cuenta.',
+    'credentials_blocked' => 'En modo soporte no se pueden crear contraseñas, claves o tokens que sigan sirviendo después de la sesión, ni descargar o subir copias del sitio (llevan las cuentas y sus contraseñas). Restaurar una copia en modo soporte es solo para Gerencia de RügerTek. Pedile al administrador del sitio que lo haga desde su cuenta.',
     'blocked_back' => 'Volver al panel',
     'use_console_title' => 'El acceso de soporte se inicia desde la consola',
     'use_console_body' => 'Este enlace ya no sirve para entrar. Abrí el sitio desde la consola de RuWeb Cloud con «Entrar al admin».',

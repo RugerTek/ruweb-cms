@@ -23,7 +23,7 @@ class SupportPassVerifier
 
     public const MAX_LENGTH = 4096;
 
-    public const ROLES = ['operacion', 'desarrollo'];
+    public const ROLES = ['operacion', 'gerencia', 'desarrollo'];
 
     public const REASON_MIN = 10;
 

@@ -9,6 +9,18 @@ Qué se decidió, por qué y quién lo decidió para el motor de las webs. Lo m�
 
 ---
 
+## 2-dic-2026
+
+### Restaurar una copia en modo soporte es solo para Gerencia
+- **Qué:**
+  - El pase de la consola lleva el rol `gerencia` cuando quien entra es de Gerencia.
+  - En modo soporte, solo ese rol puede restaurar una copia que subió el cliente. Operación y Desarrollo ven la página de bloqueo.
+  - Bajar y subir copias sigue bloqueado para todos en modo soporte.
+- **Por qué:** restaurar reescribe el sitio entero y puede traer usuarios del cliente con sus contraseñas. Es una operación excepcional: la deja hacer quien responde por el cliente, y queda en el registro como cualquier otra acción de soporte.
+- **Reemplaza:** el bloqueo total de restaurar en modo soporte de la 1.7.0 (entrada del 1-dic de abajo, en lo que hace a restaurar).
+- **Decidió:** Fabri.
+- **Dónde:** ruweb-cms#6 (`EnforceSupportSession::MANAGEMENT_ROUTES`, `SupportPassVerifier::ROLES`) y en la consola ruweb-cloud#49 (`SupportAccess::claimRole`).
+
 ## 1-dic-2026
 
 ### Soporte maneja los usuarios del cliente, pero nunca conoce una contraseña
@@ -22,6 +34,7 @@ Qué se decidió, por qué y quién lo decidió para el motor de las webs. Lo m�
 - **Dónde:** ruweb-cms#6 (`UserController`, `StoreUserRequest`, `UpdateUserRequest`, `docs/operations/support-access.md#users`).
 
 ### El registro de soporte no viaja en las copias, y soporte no baja, sube ni restaura copias
+- **Reemplazada en parte (2-dic):** restaurar pasa a estar permitido para Gerencia. Ver la entrada del 2-dic.
 - **Qué:**
   - Las tablas `support_*` quedan afuera de las copias del sitio y una restauración no las reescribe.
   - En modo soporte no se puede descargar, subir ni restaurar una copia.

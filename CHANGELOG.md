@@ -13,7 +13,8 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
 - Sacar o rotar `RUWEB_SUPPORT_PUBLIC_KEYS` cierra en el acto las sesiones de soporte abiertas (`end_reason = keys_removed`), no a su vencimiento.
 - Con `APP_ENV=production` y `RUWEB_SUPPORT_DEV_PRIVATE_KEY` cargada, el acceso de soporte queda apagado y se deja una línea crítica en el log (un `.env` de desarrollo copiado a producción no abre el admin).
 - El interruptor de acceso se lee por `id` (orden de inserción) y no por `changed_at`.
-- Nuevo `docs/decisiones.md` con las decisiones del 1-dic que aplican al sitio.
+- **Restaurar una copia en modo soporte es solo para Gerencia** (decisión del 2-dic): el pase acepta el rol `gerencia` y solo con ese rol `admin.developer-tools.restore` responde; con `operacion` o `desarrollo` sigue la página de bloqueo. Bajar y subir copias sigue bloqueado para todos.
+- Nuevo `docs/decisiones.md` con las decisiones del 1-dic y 2-dic que aplican al sitio.
 
 ## 1.7.0 - 2026-12-01
 

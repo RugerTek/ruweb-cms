@@ -14,7 +14,7 @@ return [
     'bar' => 'RügerTek support – :name (:email) — expires :time',
     'exit' => 'Leave support mode',
     'blocked_title' => 'Not available in support mode',
-    'credentials_blocked' => 'Support mode cannot create passwords, keys or tokens that keep working after the session, nor download, upload or restore copies of the site (they carry the accounts and their passwords). Ask an administrator of the site to do it from their account.',
+    'credentials_blocked' => 'Support mode cannot create passwords, keys or tokens that keep working after the session, nor download or upload copies of the site (they carry the accounts and their passwords). Restoring a copy in support mode is for RügerTek management only. Ask an administrator of the site to do it from their account.',
     'blocked_back' => 'Back to the panel',
     'use_console_title' => 'Support access starts from the console',
     'use_console_body' => 'This link no longer signs you in. Open the site from the RuWeb Cloud console with «Enter the admin».',

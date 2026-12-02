@@ -81,7 +81,7 @@ is ignored, which answers the same 404 as a missing pass.
 | `iss` | string | `RUWEB_SUPPORT_ISSUER` (default `ruweb-cloud`) |
 | `sub` | string | Operator email; its domain must be exactly `RUWEB_SUPPORT_OPERATOR_DOMAIN` (default `rugertek.com`, no subdomains) |
 | `name` | string | Operator display name, 1–80 characters, no control characters, no `<` or `>` |
-| `role` | string | `operacion` or `desarrollo` |
+| `role` | string | `operacion`, `gerencia` or `desarrollo` |
 | `reason` | string | **Required.** Why the operator enters, shown to the client. Plain text: after collapsing whitespace runs (line breaks included) to one space, 10–500 characters, no `<` or `>`, no control or invisible formatting characters |
 | `ticket` | string, optional | Short reference of the request: 1–64 characters, letters, digits and `# . _ : / -`, starting with a letter or digit (e.g. `TK-1234`) |
 | `iat` | int | Unix seconds when issued |
@@ -230,7 +230,9 @@ The first entry of an operator creates a user with `is_support = true`, role `ad
 is a real user, every existing history (content revisions, operation actors, connector «connected by», editorial
 reviews) already says which operator did what.
 
-- `role: desarrollo` also gets `can_manage_custom_code` ([custom-code.md](custom-code.md)); `operacion` does not.
+- `role: desarrollo` also gets `can_manage_custom_code` ([custom-code.md](custom-code.md)); `operacion` and `gerencia` do not.
+- `role: gerencia` (the console's Gerencia) is the only one that may restore an archive in support mode; `operacion` and
+  `desarrollo` get the blocked page.
 - It cannot sign in through the login form (`LoginRequest` excludes support accounts), never gets a password reset
   link, and its MCP keys are refused (`AuthenticateMcpApiKey`).
 - During support it cannot create credentials that would outlive the session (see
@@ -256,7 +258,8 @@ disponible en modo soporte)».
 | MCP/API keys | `admin.claude-mcp.api-key.generate` |
 | A new feed token (a new secret feed URL) | `admin.connectors.rotate` |
 | A preview link of a draft (works without signing in for up to 7 days) | `admin.editorial.share` |
-| Site snapshots: a download carries every account's password hash, and an upload and restore can bring back an administrator whose password the operator knows | `admin.developer-tools.download`, `admin.developer-tools.upload`, `admin.developer-tools.restore` |
+| Site snapshots: a download carries every account's password hash, and an upload can bring in an administrator whose password the operator knows | `admin.developer-tools.download`, `admin.developer-tools.upload` |
+| Restoring an archive the client uploaded, unless the pass role is `gerencia` (`EnforceSupportSession::MANAGEMENT_ROUTES`) | `admin.developer-tools.restore` |
 
 The client's users are not in this list: support manages them without ever knowing a password ([Users](#users)).
 Revoking MCP keys or preview links stays allowed, because it removes
@@ -325,7 +328,7 @@ with the connector of their route name, and the activity screen tells Odoo, orde
 
 The record is not part of snapshots: `support_sessions`, `support_audit`, `support_pass_jtis`,
 `support_access_changes` and `support_notice_dismissals` are never exported and a restore never rewrites them, so
-restoring an archive (from Developer tools, by anyone; a support session cannot restore at all) cannot erase or forge
+restoring an archive (from Developer tools, by anyone; in support mode only a `gerencia` pass) cannot erase or forge
 the record or the switch. When the archive restores `users`, the record only loses the user ids it pointed at (they may
 now belong to someone else): `user_id` becomes null in `support_sessions` and `support_access_changes`, as when a user
 is deleted, and `support_notice_dismissals` is emptied, so every administrator sees the notice again. Operator and
