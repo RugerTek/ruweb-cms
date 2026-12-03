@@ -103,6 +103,10 @@ return [
         'api_url' => 'https://api.amiba.io',
         // Seconds to wait for Amiba when testing from the panel.
         'timeout' => 8,
+        // Product search of the bot (GET /api/amiba/products): requests per minute with the right key (per site:
+        // every Amiba conversation comes from the same addresses) and requests per minute and IP with a wrong one.
+        'products_per_minute' => 60,
+        'products_invalid_key_per_minute' => 30,
     ],
 
     // Meta Pixel + Conversions API (App\Connectors\MetaPixel, docs/operations/meta-pixel.md). The pixel ID, the

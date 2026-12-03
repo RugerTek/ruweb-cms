@@ -507,7 +507,8 @@ Nothing changes on the Amiba side.
   so anything else is refused with `amiba_chat.error_handle_format`. Other loader attributes (`data-api`, `data-base`)
   only point the widget at a non-production Amiba and are dropped; position, colour, title and language are set in
   Amiba, not in the snippet. The handle is public (it is in the HTML of every page): it is no secret.
-- **Settings**: `handle` and `hide_on_checkout` (default `false`). The only requirement is a valid handle
+- **Settings**: `handle`, `hide_on_checkout` (default `false`) and `products_search` (default `false`, see
+  [Amiba product search](#amiba-product-search)). The only requirement is a valid handle
   (`amiba_handle`): without it the card is `needs_action` and activation is refused.
 - **Where it loads**: `resources/views/partials/amiba-chat.blade.php`, in the `<head>` of `layouts.public` next to the
   Meta Pixel, renders Amiba's snippet (`async`, attributes escaped) while the connector is on with a handle
@@ -530,10 +531,70 @@ Nothing changes on the Amiba side.
 - **Content Security Policy**: the base sends no CSP on public pages. A site that adds one must allow
   `https://widget.amiba.io` in `script-src` and `frame-src` while the connector is on.
 - **MCP**: `connectors_list` and `connectors_get` return an `amiba_chat` block (handle, whether it is on the public
-  pages, the loader URL and the origin to allow in Amiba); `connectors_update` changes the handle (a pasted snippet
+  pages, the loader URL, the origin to allow in Amiba and `products_search`); `connectors_update` changes the handle (a pasted snippet
   works) and switches it on or off ([mcp.md](mcp.md#connectors)). The Test runs only in the panel.
 - **Config**: `cms.amiba_chat.widget_url` (`https://widget.amiba.io`), `cms.amiba_chat.api_url`
-  (`https://api.amiba.io`, the API the production widget uses) and `cms.amiba_chat.timeout`.
+  (`https://api.amiba.io`, the API the production widget uses), `cms.amiba_chat.timeout`, and for the product search
+  `cms.amiba_chat.products_per_minute` (60) and `cms.amiba_chat.products_invalid_key_per_minute` (30).
+
+### Amiba product search
+
+Without the catalog the bot makes products up. «Que el bot conozca tus productos», on the same detail, lets an Amiba
+**function** (`buscar_productos`, an HTTP trigger the client creates in Amiba) look up the site's products. Amiba's
+side is a plain function: no MCP server and nothing new in Amiba. The facts about how Amiba calls a function come from
+its code (andromeda-api `FunctionsTriggerService`, read 2026-11-12): Handlebars values rendered **unescaped** into the
+URL, headers split on `:` keeping the last piece, a 60 s timeout, retries only on exceptions, the whole
+`application/json` body handed to the model, and error bodies handed to the model too (the turn goes on).
+
+- **Endpoint**: `GET /api/amiba/products?q={{parameters.consulta}}` (route `amiba.products`, `routes/connectors.php`,
+  `App\Http\Controllers\AmibaProductsController`), registered on every site (`route:cache`) without session, CSRF or
+  cookies, like the feeds. One parameter; an optional `limit` (1-10, default 5) is understood before or after `q`.
+- **Key**: the connector token (generated when the connector is first activated, 48 alphanumeric characters, so no `:`)
+  in the `X-Ruweb-Key` header, trimmed (Amiba sends the value with a leading space). Never accepted in the URL (it
+  would end up in access logs). Amiba stores URL and headers in its error log when a call throws, so the key may sit
+  there: it only opens public catalog data, and «Generar otra clave» (`connectors.rotate`, or
+  `connectors_rotate_token`) stops the old one at once.
+- **Tolerant text** (`AmibaProductSearch::queryFromRaw()`/`cleanQuery()`): the search text is everything after the
+  first `q=` of the raw query string, so an unescaped `&` stays in the text (a trailing `&limit=N` is removed); `+` is
+  a space; a `#` cuts the URL in Amiba's client, so what arrives is searched. Broken UTF-8, tags, control characters
+  and unrendered `{{…}}` placeholders are dropped, blanks collapsed, and the text cut to 100 characters. Emojis, quotes,
+  a lone `%`, SQL or `q[]=` never produce an error.
+- **Search** (`AmibaProductSearch::search()`): live products of the base language only (`published()`, like the
+  catalog feed), grouped by product. Words are folded to lowercase ASCII, stopwords dropped (`de`, `venden`,
+  `precio`…) and plural endings removed; a product matches a word in its title, excerpt, a variant name, a brand or a
+  category, without case or accents (SQL prefilter with vowels and `n` as `_` wildcards over the newest 300 rows, then
+  exact folded matching in PHP). Ranked by matched words, then field (title first), then newest. No searchable word
+  (empty `q`) returns the newest products. At most 10.
+- **Answer** (`application/json`, unescaped Unicode): `status` (`ok` or `no_results`), `site`, `query` (the cleaned
+  text), `total`, `products` and `more_url` (the public catalog with `?q=`), plus `note` (prices as of now, do not make
+  anything up) or, without results, `message`. Each product: `name`, `price` (integer or `null`), `currency`,
+  `price_text` (`Gs. 85.000`, `desde Gs. 85.000` when variants differ, `Consultar precio` without a price),
+  `before_price_text` (the compare-at price on sale, else `null`), `available`, `stock_text` (`Hay stock`/`Sin stock`),
+  `variants` (`Chica - Gs. 85.000`, `(sin stock)` appended, at most 10 then «y N opciones más»), `summary` (plain
+  excerpt or description, ≤ 200 characters), `url` and `image` (featured image), absolute on `SiteUrl::origin()`.
+  Availability follows the feed: untracked stock or backorders allowed = available; otherwise stock above zero. Never
+  the quantity, the SKU, customers, orders or drafts. `Cache-Control: private, max-age=60`, `X-Robots-Tag: noindex`.
+- **Refusals**, all JSON with `status`, empty `products` and a `message` in the base language that tells the model
+  not to make products, prices or stock up (`amiba_chat.api_*`): missing or wrong key, connector off or never activated
+  → 404 `not_found` (confirms nothing); switch off → 403 `products_search_off`; product catalog off → 200 `shop_off`
+  (with the right key there is nothing to hide, and a 200 reads as data, not as a failure to retry); over the limit →
+  429 `rate_limited` with `Retry-After`; an unexpected error → 503 `unavailable` (reported), never a 500 page.
+- **Limits**: `cms.amiba_chat.products_per_minute` per site with the right key (every Amiba conversation comes from the
+  same Azure addresses, so not per IP) and `cms.amiba_chat.products_invalid_key_per_minute` per IP for wrong keys.
+- **Panel** (section «Que el bot conozca tus productos»): with the catalog off, only the button to turn it on; the
+  switch «Que el bot consulte los productos» (`PUT amiba-chat/products`, through `ConnectorOperations::updateSettings()`)
+  and what Amiba gets now (`AmibaProductSearch::state()`); with the connector on, the URL and header name to copy,
+  the key shown only on request («Mostrar clave»: `POST amiba-chat/products/key`, JSON with `no-store`, logged, never
+  in the page HTML, 10 a minute), «Generar otra clave», «Probar búsqueda» (`POST amiba-chat/products/test`: the same
+  search, in the panel, without calling Amiba) and the step-by-step guide to create the function in Amiba with the
+  function description, the `consulta` parameter description and the agent instructions ready to copy. Amiba labels
+  («Funciones», «HTTP», «Método HTTP», «Encabezados») come from its panel code (andromeda-crm `i18n`), not seen live.
+- **MCP**: `connectors_get`/`connectors_list` add `amiba_chat.products_search` (`enabled`, `answering`, `state`, `url`,
+  `method`, `key_header`, `key_location` and `amiba_function` with the suggested texts), never the key;
+  `connectors_update` switches `products_search`; `connectors_rotate_token` rotates the key. «Probar búsqueda» and
+  «Mostrar clave» are panel-only (exemption in [mcp.md](mcp.md#connectors)).
+- **Not verified yet**: a real function in an Amiba bot against a published site, and whether a hosting WAF
+  (ModSecurity) filters odd queries from Azure addresses. Amiba's code was read from the 2026-11-12 `origin/main`.
 
 ## Planned connectors
 

@@ -39,4 +39,8 @@ Route::prefix('connectors/{connector}')->where(['connector' => '[a-z0-9_]+'])->n
     // Amiba chatbot only (other keys answer 404): the widget code and the test against Amiba's API.
     Route::put('amiba-chat', [ConnectorController::class, 'updateAmibaChat'])->name('amiba-chat.update');
     Route::post('amiba-chat/test', [ConnectorController::class, 'testAmibaChat'])->middleware('throttle:6,1')->name('amiba-chat.test');
+    // «Que el bot conozca tus productos»: the switch, the key on demand (JSON, never in the page) and «Probar búsqueda».
+    Route::put('amiba-chat/products', [ConnectorController::class, 'updateAmibaProducts'])->name('amiba-chat.products.update');
+    Route::post('amiba-chat/products/key', [ConnectorController::class, 'amibaProductsKey'])->middleware('throttle:10,1')->name('amiba-chat.products.key');
+    Route::post('amiba-chat/products/test', [ConnectorController::class, 'testAmibaProducts'])->middleware('throttle:10,1')->name('amiba-chat.products.test');
 });
