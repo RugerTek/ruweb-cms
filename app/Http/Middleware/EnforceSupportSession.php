@@ -101,6 +101,9 @@ class EnforceSupportSession
 
         $request->attributes->set('support_session', $support);
         View::share('supportSession', $support);
+        // One support account serves every open session of the operator, and the last entry wrote its flag: custom
+        // code follows the role of this request's session, so a Development pass in one browser grants nothing in another.
+        $user->setAttribute('can_manage_custom_code', $support->role === SupportSessions::DEVELOPMENT_ROLE);
 
         $route = $request->route()?->getName();
         if (in_array($route, self::BLOCKED_ROUTES, true)

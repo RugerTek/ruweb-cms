@@ -20,7 +20,7 @@ class SupportIssuePassCommand extends Command
         {--ticket= : Optional short reference of the request (e.g. TK-1234)}
         {--name= : Operator name shown in the bar and the record (default: the part of the email before @)}
         {--ttl= : Support session length in seconds (60 to 14400; default 7200)}
-        {--role=operacion : operacion or desarrollo}';
+        {--role=operacion : operacion, gerencia or desarrollo}';
 
     protected $description = 'Issue a development RügerTek support pass and write a page that posts it (local/testing only)';
 
@@ -47,7 +47,7 @@ class SupportIssuePassCommand extends Command
         $email = strtolower(trim((string) $this->argument('email')));
         $role = (string) $this->option('role');
         if (! in_array($role, SupportPassVerifier::ROLES, true)) {
-            $this->error('--role must be operacion or desarrollo.');
+            $this->error('--role must be one of: '.implode(', ', SupportPassVerifier::ROLES).'.');
 
             return self::FAILURE;
         }

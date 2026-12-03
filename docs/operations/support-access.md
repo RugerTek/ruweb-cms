@@ -231,6 +231,8 @@ is a real user, every existing history (content revisions, operation actors, con
 reviews) already says which operator did what.
 
 - `role: desarrollo` also gets `can_manage_custom_code` ([custom-code.md](custom-code.md)); `operacion` and `gerencia` do not.
+  The account is shared by all of the operator's open sessions, so `EnforceSupportSession` sets it from the role of
+  each request's session.
 - `role: gerencia` (the console's Gerencia) is the only one that may restore an archive in support mode; `operacion` and
   `desarrollo` get the blocked page.
 - It cannot sign in through the login form (`LoginRequest` excludes support accounts), never gets a password reset
@@ -294,7 +296,7 @@ a 404. Activity does not extend the session.
 
 `end_reason`: `exit` («Salir del modo soporte», `POST /admin/support/exit`), `logout`, `expired`, `replaced` (a new pass
 opened in the same browser), `disabled` (the client turned support access off), `keys_removed` (the console key was
-removed or the feature went off, [Keys](#keys)).
+removed or the feature went off, [Keys](#keys)), `restored` (a restore that included `users` signed everyone out).
 
 ## What Is Recorded
 
@@ -329,10 +331,11 @@ with the connector of their route name, and the activity screen tells Odoo, orde
 The record is not part of snapshots: `support_sessions`, `support_audit`, `support_pass_jtis`,
 `support_access_changes` and `support_notice_dismissals` are never exported and a restore never rewrites them, so
 restoring an archive (from Developer tools, by anyone; in support mode only a `gerencia` pass) cannot erase or forge
-the record or the switch. When the archive restores `users`, the record only loses the user ids it pointed at (they may
+the record or the switch. When the archive restores `users`, the record loses the user ids it pointed at (they may
 now belong to someone else): `user_id` becomes null in `support_sessions` and `support_access_changes`, as when a user
 is deleted, and `support_notice_dismissals` is emptied, so every administrator sees the notice again. Operator and
-administrator names stay on the rows.
+administrator names stay on the rows. Such a restore also signs everyone out, so open support sessions are closed then
+(`end_reason = restored`, or `expired` if their time had already run out).
 
 ## Retention
 

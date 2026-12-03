@@ -6,6 +6,10 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
 - Regla práctica: **MINOR** para features/cambios funcionales, **PATCH** para fixes/docs/ajustes menores.
 - Nota: el commit raíz `4c90c74` sólo creó `.gitignore`/`README` (scaffolding), por eso no se considera un “release” funcional.
 
+## 1.8.1 - 2026-12-03
+
+- Revisión de Claude Ship sobre la 1.8.0: el permiso de código personalizado sale del rol de cada sesión de soporte (antes quedaba en la cuenta compartida del operador y un pase de Desarrollo se lo daba a una sesión de Operación); restaurar una copia que trae usuarios cierra las sesiones de soporte abiertas (`end_reason = restored`); un restaurar rechazado a Operación o Desarrollo se lee «no disponible en modo soporte»; el rol `gerencia` tiene su nombre en Actividad de soporte; la ayuda de `support:issue-pass` lista `gerencia`.
+
 ## 1.8.0 - 2026-12-02
 
 - **Soporte maneja los usuarios del cliente sin conocer nunca una contraseña** (reemplaza el bloqueo de usuarios de la 1.7.0, decisión del 1-dic en `docs/decisiones.md`): en modo soporte se crea un usuario sin los campos de contraseña y le llega un correo con un enlace para elegirla; el usuario queda con `created_by_support_operator` y `created_by_support_session_id` («Creado por soporte RügerTek (correo)» en Usuarios) y Actividad de soporte nombra al usuario creado. Sobre usuarios existentes soporte cambia nombre y rol y puede borrarlos, pero no fija contraseñas ni cambia el correo; «Enviar enlace para cambiar la contraseña» (`POST /admin/users/{user}/password-reset`, cualquier administrador) manda el enlace estándar al correo actual.

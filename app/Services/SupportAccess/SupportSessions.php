@@ -24,6 +24,9 @@ class SupportSessions
     /** Pass role of RügerTek management: the only one that may restore a snapshot in support mode. */
     public const MANAGEMENT_ROLE = 'gerencia';
 
+    /** Pass role of RügerTek development: the only one with custom code (docs/operations/support-access.md). */
+    public const DEVELOPMENT_ROLE = 'desarrollo';
+
     /**
      * The operator's support account, created on the first entry. An ordinary user with the same email is never
      * reused or converted.
@@ -62,7 +65,7 @@ class SupportSessions
             $user->forceFill([
                 'name' => mb_substr(self::NAME_PREFIX.$pass->name, 0, 255),
                 'role' => 'admin',
-                'can_manage_custom_code' => $pass->role === 'desarrollo',
+                'can_manage_custom_code' => $pass->role === self::DEVELOPMENT_ROLE,
             ])->save();
 
             return $user;

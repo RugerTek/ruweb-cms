@@ -91,6 +91,7 @@ return [
 
     'roles' => [
         'operacion' => 'Operación',
+        'gerencia' => 'Gerencia',
         'desarrollo' => 'Desarrollo',
     ],
     'states' => [
@@ -105,6 +106,7 @@ return [
         'replaced' => 'Entró otra sesión en el mismo navegador',
         'disabled' => 'Se desactivó el acceso de soporte',
         'keys_removed' => 'RügerTek cortó el acceso de soporte',
+        'restored' => 'Se restauró una copia del sitio',
     ],
 
     'summary' => [

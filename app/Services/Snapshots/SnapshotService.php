@@ -425,6 +425,15 @@ class SnapshotService
                 // The support record stays (it never travels), but its user ids would point at whoever the archive
                 // gives those ids: do what the foreign keys do when a user is deleted, which checks being off skips.
                 // The rows keep the operator's and the administrator's names, so the record reads the same.
+                // Emptying `sessions` above signs every operator out, and a row without its user id can never be found
+                // or closed again: close the open support sessions now, or the record would read «En curso» until expiry.
+                if (Schema::hasTable('support_sessions')) {
+                    $now = now();
+                    DB::table('support_sessions')->whereNull('ended_at')->where('expires_at', '<=', $now)
+                        ->update(['ended_at' => DB::raw('expires_at'), 'end_reason' => 'expired']);
+                    DB::table('support_sessions')->whereNull('ended_at')
+                        ->update(['ended_at' => $now, 'end_reason' => 'restored']);
+                }
                 foreach (['support_sessions', 'support_access_changes'] as $supportTable) {
                     if (Schema::hasTable($supportTable)) {
                         DB::table($supportTable)->whereNotNull('user_id')->update(['user_id' => null]);

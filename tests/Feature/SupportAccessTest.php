@@ -20,6 +20,7 @@ use App\Services\SupportAccess\SupportActivitySummary;
 use App\Services\SupportAccess\SupportNotices;
 use App\Services\SupportAccess\SupportPassIssuer;
 use App\Services\SupportAccess\SupportPassVerifier;
+use App\Services\SupportAccess\SupportSessions;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -917,6 +918,28 @@ class SupportAccessTest extends TestCase
         $attempts = SupportAudit::query()->where('route_name', 'admin.developer-tools.restore')->orderBy('id')->pluck('status')->all();
         $this->assertSame(403, $attempts[0]);
         $this->assertNotSame(403, $attempts[1]);
+        // The refused attempt reads as refused by support mode, not as a failed request; the role reads in words.
+        $refused = SupportAudit::query()->where('route_name', 'admin.developer-tools.restore')->orderBy('id')->firstOrFail();
+        $this->assertStringEndsWith(__('support.summary.blocked', [], 'es'), app(SupportActivitySummary::class)->describe($refused));
+        $this->assertSame('Gerencia', __('support.roles.gerencia', [], 'es'));
+        $this->assertSame('Management', __('support.roles.gerencia', [], 'en'));
+    }
+
+    public function test_custom_code_follows_the_role_of_each_support_session(): void
+    {
+        // Browser A: Operación. Browser B, later: Desarrollo, which writes the shared account's flag.
+        $user = $this->enterAsSupport();
+        $operations = SupportSession::query()->sole();
+        $this->flushSession();
+        $this->enter($this->pass(role: 'desarrollo'))->assertRedirect(route('admin.dashboard'));
+        $development = SupportSession::query()->latest('id')->firstOrFail();
+        $this->assertNull($operations->fresh()->ended_at);
+        $this->assertTrue($user->fresh()->can_manage_custom_code);
+
+        $this->actingAs($user->fresh())->withSession([SupportSessions::SESSION_KEY => $operations->id])
+            ->get(route('admin.custom-code.index'))->assertForbidden();
+        $this->actingAs($user->fresh())->withSession([SupportSessions::SESSION_KEY => $development->id])
+            ->get(route('admin.custom-code.index'))->assertOk();
     }
 
     public function test_support_creates_a_user_by_invitation_and_never_knows_the_password(): void
@@ -1262,6 +1285,10 @@ class SupportAccessTest extends TestCase
         $this->assertNull(DB::table('support_sessions')->value('user_id'));
         $this->assertSame('ana@rugertek.com', DB::table('support_sessions')->value('operator_email'));
         $this->assertSame(0, DB::table('support_notice_dismissals')->count());
+        // The restore signed everyone out: the session reads as closed, not «En curso» until its expiry.
+        $session = SupportSession::query()->sole();
+        $this->assertSame('restored', $session->end_reason);
+        $this->assertSame('ended', $session->state());
     }
 
     public function test_the_signature_algorithm_is_fixed(): void

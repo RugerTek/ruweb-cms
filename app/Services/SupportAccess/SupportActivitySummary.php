@@ -117,7 +117,7 @@ class SupportActivitySummary
     public function describe(SupportAudit $audit): string
     {
         $line = $audit->isWrite() ? $this->write($audit) : $this->view($audit);
-        if ($audit->status === 403 && in_array($audit->route_name, EnforceSupportSession::BLOCKED_ROUTES, true)) {
+        if ($audit->status === 403 && in_array($audit->route_name, [...EnforceSupportSession::BLOCKED_ROUTES, ...EnforceSupportSession::MANAGEMENT_ROUTES], true)) {
             // «Borró el usuario «Pedro» (no se aplicó: no disponible en modo soporte)».
             return $line.' '.__('support.summary.blocked');
         }
