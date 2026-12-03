@@ -11,6 +11,16 @@ Qué se decidió, por qué y quién lo decidió para el motor de las webs. Lo m�
 
 ## 3-dic-2026
 
+### El aviso a RügerTek no depende del correo que soporte puede cambiar
+- **Qué:**
+  - El aviso de lo delicado sale por el correo del servidor (el que RügerTek pone al instalar), nunca por el de Ajustes > Correo. Si el servidor no tiene correo, queda anotado como error en Actividad de soporte y en el registro del servidor.
+  - Cambiar el correo se avisa desde cualquier pantalla. Ajustes, Encabezado y Pie guardan solo sus propios datos.
+  - Si el cliente cerró el aviso y soporte sigue haciendo cosas delicadas, el aviso vuelve a aparecer con esas cosas.
+  - Actividad de soporte y la herramienta MCP muestran también lo delicado.
+- **Por qué:** en la revisión de la integración aparecieron cuatro huecos. El correo se podía cambiar por otras pantallas sin aviso, y el aviso viajaba por el mismo correo que soporte puede cambiar. Además, lo hecho después de cerrar el aviso no se veía. No cambia lo que decidió Fabri: soporte sigue pudiendo hacer todo y el cliente no recibe alarmas.
+- **Decidió:** Rubén (arreglar sobre #8).
+- **Dónde:** `SettingOperations::persist`, `MailSettings::alertMailer`, `SupportNotices::since`, `docs/operations/support-access.md#server-mail-for-the-alerts`.
+
 ### Lo delicado que hace soporte se ve en el aviso del cliente y le llega por correo a RügerTek
 - **Qué:**
   - Crear un usuario, darle rol de administrador o el permiso de código a medida, cambiar la configuración de correo y mandar un enlace para cambiar la contraseña quedan anotados en palabras.

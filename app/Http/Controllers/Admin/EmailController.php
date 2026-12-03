@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Setting;
 use App\Services\Mail\MailSettings;
 use App\Services\Settings\SettingOperations;
-use App\Services\SupportAccess\SupportSensitiveActions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -24,7 +23,7 @@ use Throwable;
 class EmailController extends Controller
 {
     /** Settings this screen writes; anything else in the request is ignored. */
-    public const KEYS = ['mail_enabled', 'mail_provider', 'brevo_api_key', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_username', 'smtp_password', 'mail_from_address', 'mail_from_name'];
+    public const KEYS = MailSettings::SETTING_KEYS;
 
     public function __construct(private readonly MailSettings $mail) {}
 
@@ -33,7 +32,7 @@ class EmailController extends Controller
         Setting::clearCache();
 
         return view('admin.email.index', [
-            'values' => collect(self::KEYS)->mapWithKeys(fn (string $key) => [$key => in_array($key, ['brevo_api_key', 'smtp_password'], true) ? null : Setting::get($key)])->all(),
+            'values' => collect(self::KEYS)->mapWithKeys(fn (string $key) => [$key => in_array($key, MailSettings::SECRET_KEYS, true) ? null : Setting::get($key)])->all(),
             'stored' => [
                 'brevo_api_key' => trim((string) Setting::get('brevo_api_key')) !== '',
                 'smtp_password' => (string) Setting::get('smtp_password') !== '',
@@ -74,57 +73,13 @@ class EmailController extends Controller
             }
         }
 
-        // In support mode the change goes to the client notice and to RügerTek BEFORE it is saved, so that alert leaves
-        // with the settings in use now (SupportSensitiveActions). Setting names only, never a value.
-        $changed = $this->changedKeys($input);
-        if ($changed !== []) {
-            app(SupportSensitiveActions::class)->report(SupportSensitiveActions::MAIL_CHANGED, ['fields' => $changed]);
-        }
-
+        // In support mode a change here goes to the client notice and to RügerTek before it is saved (SettingOperations::persist).
         $settings->persist($request->user(), $input);
         Setting::clearCache();
 
         return redirect()
             ->route('admin.email.index')
             ->with('success', __('admin.email_saved'));
-    }
-
-    /**
-     * The settings of this screen the request really changes, by the rules of SettingOperations::persist(): a setting
-     * without its row is not saved, and an empty secret keeps the stored one.
-     *
-     * @param  array<string, mixed>  $input
-     * @return list<string>
-     */
-    private function changedKeys(array $input): array
-    {
-        $existing = Setting::query()->whereIn('key', array_keys($input))->pluck('key')->all();
-        $changed = [];
-        foreach ($input as $key => $value) {
-            if (! in_array($key, $existing, true)) {
-                continue;
-            }
-            $stored = Setting::get($key);
-            if (in_array($key, ['brevo_api_key', 'smtp_password'], true)) {
-                if (is_string($value) && $value !== '' && ! hash_equals((string) $stored, $value)) {
-                    $changed[] = $key;
-                }
-
-                continue;
-            }
-            if ($key === 'mail_enabled') {
-                if (filter_var($value, FILTER_VALIDATE_BOOLEAN) !== filter_var($stored, FILTER_VALIDATE_BOOLEAN)) {
-                    $changed[] = $key;
-                }
-
-                continue;
-            }
-            if (trim((string) $value) !== trim((string) $stored)) {
-                $changed[] = $key;
-            }
-        }
-
-        return $changed;
     }
 
     public function sendTestEmail(Request $request): RedirectResponse

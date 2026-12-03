@@ -3,6 +3,7 @@
 @section('title', __('support.detail_title', ['name' => $session->operator_name]))
 
 @section('content')
+@inject('sensitive', 'App\Services\SupportAccess\SupportSensitiveActions')
 @php
     $tz = config('app.timezone');
     $state = $session->state();
@@ -70,6 +71,10 @@
                         <td class="px-4 py-2 text-xs text-gray-500 whitespace-nowrap">{{ $entry->at->timezone($tz)->format('H:i:s') }}</td>
                         <td class="px-4 py-2">
                             <p class="text-sm {{ $entry->isWrite() ? 'text-gray-200' : 'text-gray-500' }}">{{ $summary->describe($entry) }}</p>
+                            @foreach ($sensitive->linesForAudit($entry) as $line)
+                                {{-- Sensitive actions in words (docs/operations/support-access.md#sensitive-actions). --}}
+                                <p class="text-sm text-amber-200/90 mt-0.5" data-support-actions>{{ $line }}</p>
+                            @endforeach
                             <p class="text-xs text-gray-600 mt-0.5 break-all">{{ $entry->method }} {{ $entry->path }}@if ($entry->route_name) · {{ $entry->route_name }}@endif</p>
                         </td>
                         <td class="px-4 py-2 hidden md:table-cell text-xs text-gray-400 break-all">{{ implode(', ', $entry->changed_fields ?? []) }}</td>

@@ -290,8 +290,10 @@ client's administrators), and support accounts cannot use MCP keys at all.
   `expires_at`, `ended_at`, `end_reason` (`exit`, `logout`, `expired`, `replaced`, `disabled`), `state` (`active`, `expired`, `ended`),
   `duration_minutes`, `page_views_count` and `changes` (bounded to 50, `changes_truncated`). Each entry has `kind`
   (`change` or `page_view`), `method`, `route_name`, `path` (never the query string), `subject_type`, `subject_id`,
-  `subject_label`, `changed_fields` (the NAMES of the submitted fields; values are never recorded), `status` and a
-  readable `summary`. With `session_id` it answers that session with every entry, page views included (bounded to 500,
+  `subject_label`, `changed_fields` (the NAMES of the submitted fields; values are never recorded), `status`, a
+  readable `summary` and `actions`: the [sensitive actions](support-access.md#sensitive-actions) of that request
+  (`action`, `name`, `email`, `admin`, `fields` with setting names, `alert` = `sent`, `failed` or `no_server_mail` for
+  the mail to RügerTek, and `text` in words; never a value or a secret), an empty list for most entries. With `session_id` it answers that session with every entry, page views included (bounded to 500,
   `entries_truncated`); an unknown id is `-32602`. `meta.retention_days` says how long records are kept;
   `meta.access` (`allowed`, `client_can_disable`, `changed_by`, `changed_at`) whether the site currently allows support access and whether its administrators may turn it off (false on sites RügerTek hosts).
 

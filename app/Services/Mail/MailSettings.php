@@ -30,6 +30,12 @@ final class MailSettings
 
     public const PROVIDERS = [self::PROVIDER_BREVO, self::PROVIDER_SMTP];
 
+    /** Settings rows of Admin > Email: whoever saves one of them changes where the site's email goes. */
+    public const SETTING_KEYS = ['mail_enabled', 'mail_provider', 'brevo_api_key', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_username', 'smtp_password', 'mail_from_address', 'mail_from_name'];
+
+    /** Write-only settings: never shown, and an empty value keeps the stored one. */
+    public const SECRET_KEYS = ['brevo_api_key', 'smtp_password'];
+
     /** `tls` = STARTTLS required, `ssl` = implicit TLS (smtps, usually port 465), `none` = plain connection. */
     public const ENCRYPTIONS = ['tls', 'ssl', 'none'];
 
@@ -57,6 +63,12 @@ final class MailSettings
 
     /** Config key where apply() keeps the .env values it overwrites, so the screen can still describe them. */
     private const SERVER_SNAPSHOT = 'mail.ruweb_server';
+
+    /** Config key where apply() keeps the .env `smtp` mailer whole (credentials included) before the panel's replaces it. */
+    private const SERVER_SMTP = 'mail.ruweb_server_smtp';
+
+    /** Prefix of the mailers alertMailer() registers from the .env values, apart from the ones the panel rewrites. */
+    private const SERVER_MAILER_PREFIX = 'ruweb_server_';
 
     private const LAST_ERROR_KEY = 'mail:last_error';
 
@@ -128,7 +140,8 @@ final class MailSettings
      */
     private function delivering(string $mailer, array $env, array $seen = []): ?array
     {
-        if (in_array($mailer, self::NON_DELIVERING_MAILERS, true) || in_array($mailer, $seen, true)) {
+        if (in_array($mailer, self::NON_DELIVERING_MAILERS, true) || in_array($mailer, $seen, true)
+            || in_array(config("mail.mailers.$mailer.transport"), self::NON_DELIVERING_MAILERS, true)) {
             return null;
         }
         if ($mailer === self::PROVIDER_SMTP) {
@@ -150,6 +163,54 @@ final class MailSettings
         }
 
         return ['mailer' => $mailer, 'host' => null, 'port' => null];
+    }
+
+    /**
+     * Laravel mailer for RügerTek's own alerts (the sensitive support actions, docs/operations/support-access.md#sensitive-actions):
+     * always the deployment's .env, never Admin > Email, which a support operator can change to a server of their
+     * own. RUWEB_SUPPORT_ALERT_MAILER names it; empty, MAIL_MAILER, then Brevo with BREVO_API_KEY. The `smtp` and
+     * `brevo` mailers are registered again as `ruweb_server_*` with the .env values, since the panel rewrites them.
+     * Null when .env cannot deliver (log, array, Laravel's placeholder SMTP 127.0.0.1:2525, Brevo without a key).
+     */
+    public function alertMailer(): ?string
+    {
+        $env = $this->serverConfig();
+        $chosen = trim((string) config('cms.support_access.alert_mailer'));
+        foreach ($chosen !== '' ? [$chosen] : [$env['default'], self::PROVIDER_BREVO] as $mailer) {
+            if ($this->delivering($mailer, $env) !== null) {
+                return $this->serverMailer($mailer);
+            }
+        }
+
+        return null;
+    }
+
+    /** The .env sender (MAIL_FROM_ADDRESS) for alertMailer(), or null while it is empty or Laravel's placeholder. */
+    public function serverFromAddress(): ?string
+    {
+        $address = trim((string) $this->serverConfig()['from_address']);
+
+        return $address !== '' && strcasecmp($address, self::PLACEHOLDER_FROM) !== 0 ? $address : null;
+    }
+
+    /** $mailer with the .env values only: a copy for the mailers the panel rewrites (also inside failover/roundrobin). */
+    private function serverMailer(string $mailer): string
+    {
+        $name = self::SERVER_MAILER_PREFIX.$mailer;
+        if ($mailer === self::PROVIDER_SMTP) {
+            config(["mail.mailers.$name" => config(self::SERVER_SMTP) ?? config('mail.mailers.smtp')]);
+        } elseif ($mailer === self::PROVIDER_BREVO) {
+            // `server_only`: the transport takes BREVO_API_KEY, never the panel's key (BrevoMailServiceProvider).
+            config(["mail.mailers.$name" => ['transport' => 'brevo', 'key' => config('mail.mailers.brevo.key'), 'server_only' => true]]);
+        } elseif (in_array(config("mail.mailers.$mailer.transport"), ['failover', 'roundrobin'], true)) {
+            $children = array_map(fn ($child): string => in_array($child, [self::PROVIDER_SMTP, self::PROVIDER_BREVO], true) ? $this->serverMailer($child) : (string) $child, (array) config("mail.mailers.$mailer.mailers", []));
+            config(["mail.mailers.$name" => ['mailers' => $children] + (array) config("mail.mailers.$mailer")]);
+        } else {
+            return $mailer;
+        }
+        Mail::purge($name);
+
+        return $name;
     }
 
     /** Short, secret-free name of the .env mailer: «SMTP mail.example.com:587», «Brevo (BREVO_API_KEY)», «ses». */
@@ -232,7 +293,7 @@ final class MailSettings
                 return;
             }
             if (config(self::SERVER_SNAPSHOT) === null) {
-                config([self::SERVER_SNAPSHOT => $this->serverConfig()]);
+                config([self::SERVER_SNAPSHOT => $this->serverConfig(), self::SERVER_SMTP => config('mail.mailers.smtp')]);
             }
             if ($this->provider() === self::PROVIDER_SMTP && $this->panelConfigured()) {
                 config(['mail.mailers.smtp' => $this->smtpConfig()]);

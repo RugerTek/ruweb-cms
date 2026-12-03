@@ -248,6 +248,8 @@ return [
         'custom_code_granted' => 'Le dio el permiso de código a medida a :name (:email).',
         'mail_changed' => 'Cambió la configuración de correo del sitio (:fields).',
         'reset_link_sent' => 'Le mandó a :name (:email) un enlace para cambiar la contraseña.',
+        'alert_failed' => 'El aviso por correo a RügerTek no salió (el error quedó en el registro del servidor).',
+        'alert_no_server_mail' => 'El aviso por correo a RügerTek no salió: el servidor no tiene un correo propio configurado.',
         'mail_fields' => [
             'mail_enabled' => 'envío de correos',
             'mail_provider' => 'proveedor',

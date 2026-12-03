@@ -38,7 +38,8 @@ class FooterController extends Controller
             ...$this->footerSettingRules(),
         ]);
 
-        $this->persistSettings($request->input('settings', []));
+        // Only the footer's settings and the shared logo (PersistsSettings::onlySettingsOf()).
+        $this->persistSettings($this->onlySettingsOf((array) $request->input('settings', []), ['footer'], ['site_logo']));
 
         return redirect()
             ->route('admin.footer.index')

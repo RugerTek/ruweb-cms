@@ -248,6 +248,8 @@ return [
         'custom_code_granted' => 'Gave the custom code permission to :name (:email).',
         'mail_changed' => 'Changed the email settings of the site (:fields).',
         'reset_link_sent' => 'Sent :name (:email) a link to change the password.',
+        'alert_failed' => 'The email notice to RügerTek did not go out (the error is in the server log).',
+        'alert_no_server_mail' => 'The email notice to RügerTek did not go out: the server has no mail of its own configured.',
         'mail_fields' => [
             'mail_enabled' => 'email sending',
             'mail_provider' => 'provider',

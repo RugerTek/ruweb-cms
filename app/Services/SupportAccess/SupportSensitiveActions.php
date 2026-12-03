@@ -5,6 +5,10 @@ namespace App\Services\SupportAccess;
 use App\Mail\SupportActionAlert;
 use App\Models\SupportAudit;
 use App\Models\SupportSession;
+use App\Services\Mail\MailSettings;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -14,8 +18,9 @@ use Throwable;
  * What RügerTek support did that touches access to the site (docs/operations/support-access.md#sensitive-actions):
  * a user created, the administrator role or custom code granted, the email settings changed, a password reset link
  * sent. Each one is kept on the support request's record (`support_audit.actions`), read in plain words in the
- * client's home notice, and mailed to RügerTek (`RUWEB_SUPPORT_ALERT_EMAIL`). The client is not asked to do anything:
- * the check is RügerTek's. Only names, emails and setting names are kept or sent, never a secret.
+ * client's home notice and in Actividad de soporte, and mailed to RügerTek (`RUWEB_SUPPORT_ALERT_EMAIL`) by the
+ * server's own mail (MailSettings::alertMailer()), never by the one support can set in Admin > Email. The client is not
+ * asked to do anything: the check is RügerTek's. Only names, emails and setting names are kept or sent, never a secret.
  */
 class SupportSensitiveActions
 {
@@ -31,6 +36,16 @@ class SupportSensitiveActions
     public const MAIL_CHANGED = 'mail_changed';
 
     public const RESET_LINK_SENT = 'reset_link_sent';
+
+    /** `alert` of an entry: the mail to RügerTek went out, failed, or the server has no mail of its own. */
+    public const ALERT_SENT = 'sent';
+
+    public const ALERT_FAILED = 'failed';
+
+    public const ALERT_NO_SERVER_MAIL = 'no_server_mail';
+
+    /** Keys an entry keeps: names, emails, setting names and the alert's outcome, never a value. */
+    public const ENTRY_KEYS = ['action', 'name', 'email', 'admin', 'fields', 'alert'];
 
     /** Lines the home notice shows before «and N more». */
     public const NOTICE_LINES = 5;
@@ -50,8 +65,11 @@ class SupportSensitiveActions
             return;
         }
         $entry = ['action' => $action] + array_intersect_key($details, array_flip(['name', 'email', 'admin', 'fields']));
+        $alert = $this->alert($support, $entry);
+        if ($alert !== null) {
+            $entry['alert'] = $alert;
+        }
         $request->attributes->set(self::ATTRIBUTE, [...(array) $request->attributes->get(self::ATTRIBUTE, []), $entry]);
-        $this->alert($support, $entry);
     }
 
     /** One action in plain words, in the current locale: «Creó el usuario Laura (laura@cliente.com.py)». */
@@ -70,36 +88,101 @@ class SupportSensitiveActions
         };
     }
 
+    /** Why the mail to RügerTek did not go out, in plain words, or null when it did (or none was due). */
+    public function describeAlert(array $entry): ?string
+    {
+        return match ($entry['alert'] ?? null) {
+            self::ALERT_FAILED => __('support.sensitive.alert_failed'),
+            self::ALERT_NO_SERVER_MAIL => __('support.sensitive.alert_no_server_mail'),
+            default => null,
+        };
+    }
+
     /**
-     * The sensitive actions of these support sessions that went through, oldest first, in plain words.
+     * The sensitive actions of one record row for Actividad de soporte: each in plain words, followed by a line when its
+     * mail to RügerTek did not go out.
+     *
+     * @return list<string>
+     */
+    public function linesForAudit(SupportAudit $audit): array
+    {
+        return collect((array) $audit->actions)->filter(fn ($entry) => is_array($entry))
+            ->flatMap(fn (array $entry) => [$this->describe($entry), $this->describeAlert($entry)])
+            ->filter()->values()->all();
+    }
+
+    /**
+     * One record row's actions for MCP (support_activity_list): the kept keys plus `text`, in plain words.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function entriesFor(SupportAudit $audit): array
+    {
+        return collect((array) $audit->actions)->filter(fn ($entry) => is_array($entry))
+            ->map(fn (array $entry) => array_intersect_key($entry, array_flip(self::ENTRY_KEYS)) + ['text' => $this->describe($entry)])
+            ->values()->all();
+    }
+
+    /**
+     * The sensitive actions of these support sessions that went through, oldest first, in plain words. With $after,
+     * only the ones done after it (the moment the client closed the notice, SupportNotices::since()).
      *
      * @param  Collection<int, SupportSession>  $sessions
      * @return list<string>
      */
-    public function linesFor(Collection $sessions): array
+    public function linesFor(Collection $sessions, ?CarbonInterface $after = null): array
     {
         if ($sessions->isEmpty()) {
             return [];
         }
 
-        return SupportAudit::query()->whereIn('session_id', $sessions->pluck('id'))->whereNotNull('actions')
-            ->where(fn ($query) => $query->whereNull('status')->orWhere('status', '<', 400))
+        return self::applied(SupportAudit::query()->whereIn('session_id', $sessions->pluck('id')))
+            ->when($after !== null, fn ($query) => $query->where('at', '>', $after))
             ->orderBy('at')->orderBy('id')->get()
             ->flatMap(fn (SupportAudit $row) => collect((array) $row->actions)->map(fn ($entry) => is_array($entry) ? $this->describe($entry) : ''))
             ->filter()->values()->all();
     }
 
-    private function alert(SupportSession $support, array $entry): void
+    /**
+     * Record rows that carry sensitive actions and went through (a form the site rejected changed nothing).
+     *
+     * @param  Builder<SupportAudit>|HasMany<SupportAudit, SupportSession>  $query
+     * @return Builder<SupportAudit>|HasMany<SupportAudit, SupportSession>
+     */
+    public static function applied(Builder|HasMany $query): Builder|HasMany
+    {
+        return $query->whereNotNull('actions')->where(fn ($query) => $query->whereNull('status')->orWhere('status', '<', 400));
+    }
+
+    /**
+     * Mails RügerTek by the server's own mail. Null when no address is set (nothing is due), else the outcome. Never
+     * blocks the action: a failure is logged as an error and kept on the entry, so it shows in Actividad de soporte.
+     */
+    private function alert(SupportSession $support, array $entry): ?string
     {
         $to = trim((string) config('cms.support_access.alert_email'));
         if ($to === '') {
-            return;
+            return null;
+        }
+        $mail = app(MailSettings::class);
+        $mailer = $mail->alertMailer();
+        if ($mailer === null) {
+            Log::error('Support action alert not sent ('.($entry['action'] ?? '?').'): the server has no mail of its own. Set RUWEB_SUPPORT_ALERT_MAILER or MAIL_MAILER (with its MAIL_* values) in .env; Admin > Email is never used for these alerts.');
+
+            return self::ALERT_NO_SERVER_MAIL;
         }
         try {
-            Mail::to($to)->send(new SupportActionAlert($support, $entry));
+            $alert = new SupportActionAlert($support, $entry);
+            if (($from = $mail->serverFromAddress()) !== null) {
+                $alert->from($from, (string) config('app.name'));
+            }
+            Mail::mailer($mailer)->to($to)->send($alert);
+
+            return self::ALERT_SENT;
         } catch (Throwable $e) {
-            // Never blocks the action: the record stays in Actividad de soporte and in the client notice.
-            Log::warning('Support action alert failed ('.($entry['action'] ?? '?').'): '.$e->getMessage());
+            Log::error('Support action alert failed ('.($entry['action'] ?? '?').', mailer '.$mailer.'): '.$mail->scrub($e->getMessage()));
+
+            return self::ALERT_FAILED;
         }
     }
 }

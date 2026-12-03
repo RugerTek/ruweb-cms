@@ -190,6 +190,11 @@ return [
         // granted, the email settings changed, a reset link sent: SupportSensitiveActions). Empty: nothing is mailed;
         // the actions still show in Actividad de soporte and in the client's home notice.
         'alert_email' => env('RUWEB_SUPPORT_ALERT_EMAIL', ''),
+        // Laravel mailer (config/mail.php) those alerts leave by, with the .env values only, never Admin > Email (which
+        // support can change). Empty: MAIL_MAILER, then Brevo with BREVO_API_KEY. Without real mail on the server
+        // (log, array, the placeholder 127.0.0.1:2525) the alert is not sent: logged as an error and shown in
+        // Actividad de soporte (MailSettings::alertMailer()).
+        'alert_mailer' => env('RUWEB_SUPPORT_ALERT_MAILER', ''),
         // Days support sessions and their activity are kept (`support:prune`, daily).
         'retention_days' => (int) env('RUWEB_SUPPORT_RETENTION_DAYS', 365),
         // Pass lifetime cap (exp - iat): the pass expires in seconds. Tolerated clock difference with the console on
