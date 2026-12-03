@@ -22,6 +22,13 @@ class SettingController extends Controller
     /** Groups edited through dedicated screens instead of the Settings tabs (`shop`: ShopSettingsController). */
     private const DEDICATED_GROUPS = ['analytics', 'email', 'header', 'footer', 'shop'];
 
+    /**
+     * Dedicated groups this form never saves, whatever a request adds: the email settings above all
+     * (docs/operations/support-access.md#sensitive-actions). `shop` stays: `shop_mode` keeps its own rules
+     * (ShopModuleOperations::setMode()) on any path.
+     */
+    private const IGNORED_GROUPS = ['analytics', 'email', 'header', 'footer'];
+
     public function index(): View
     {
         $this->ensureAdminLoginPathSettingExists();
@@ -109,7 +116,7 @@ class SettingController extends Controller
             ],
         ]);
 
-        $settings = $request->input('settings', []);
+        $settings = $this->withoutSettingsOf((array) $request->input('settings', []), self::IGNORED_GROUPS);
 
         if (array_key_exists('admin_login_path', $settings)) {
             $settings['admin_login_path'] = AdminLoginPath::normalize($settings['admin_login_path']);

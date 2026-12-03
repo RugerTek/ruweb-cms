@@ -85,6 +85,8 @@ return [
         'on_date' => 'el :date a las :time',
         'reason' => 'Motivo: :reason',
         'more' => '{1} Y 1 ingreso más en los últimos :days días.|[2,*] Y :count ingresos más en los últimos :days días.',
+        'actions_title' => 'Lo que hizo soporte:',
+        'more_actions' => '{1} Y 1 cosa más en Actividad de soporte.|[2,*] Y :count cosas más en Actividad de soporte.',
         'link' => 'Ver actividad de soporte',
         'dismiss' => 'Entendido',
     ],
@@ -237,6 +239,38 @@ return [
         'connector' => 'el conector',
         'submission' => 'el mensaje recibido',
         'mcp_api_key' => 'la clave de MCP',
+    ],
+
+    'sensitive' => [
+        'user_created' => 'Creó el usuario :name (:email).',
+        'user_created_admin' => 'Creó el usuario :name (:email), con rol de administrador.',
+        'admin_granted' => 'Le dio el rol de administrador a :name (:email).',
+        'custom_code_granted' => 'Le dio el permiso de código a medida a :name (:email).',
+        'mail_changed' => 'Cambió la configuración de correo del sitio (:fields).',
+        'reset_link_sent' => 'Le mandó a :name (:email) un enlace para cambiar la contraseña.',
+        'alert_failed' => 'El aviso por correo a RügerTek no salió (el error quedó en el registro del servidor).',
+        'alert_no_server_mail' => 'El aviso por correo a RügerTek no salió: el servidor no tiene un correo propio configurado.',
+        'mail_fields' => [
+            'mail_enabled' => 'envío de correos',
+            'mail_provider' => 'proveedor',
+            'brevo_api_key' => 'clave de Brevo',
+            'smtp_host' => 'servidor SMTP',
+            'smtp_port' => 'puerto SMTP',
+            'smtp_encryption' => 'cifrado SMTP',
+            'smtp_username' => 'usuario SMTP',
+            'smtp_password' => 'contraseña SMTP',
+            'mail_from_address' => 'correo remitente',
+            'mail_from_name' => 'nombre del remitente',
+        ],
+    ],
+
+    'alert' => [
+        'subject' => 'Soporte en :site: acción delicada de :operator',
+        'site' => 'Sitio',
+        'operator' => 'Operador',
+        'when' => 'Cuándo',
+        'reason' => 'Motivo de la sesión',
+        'footer' => 'Aviso automático del acceso de soporte de RuWeb. Nunca incluye claves ni contraseñas.',
     ],
 
     'users' => [

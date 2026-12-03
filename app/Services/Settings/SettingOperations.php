@@ -10,9 +10,11 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Providers\ShopServiceProvider;
 use App\Services\Editorial\EditorialActor;
+use App\Services\Mail\MailSettings;
 use App\Services\Revisions\ContentRevisionLedger;
 use App\Services\Shop\CheckoutReadiness;
 use App\Services\Shop\ShopModuleOperations;
+use App\Services\SupportAccess\SupportSensitiveActions;
 use App\Support\AdminLoginPath;
 use App\Support\SettingDefaults;
 use App\Support\ShopModule;
@@ -37,6 +39,13 @@ final class SettingOperations
     public function persist(User $actor, array $settings): void
     {
         abort_unless($actor->isAdmin(), 403);
+        // In support mode a change to the email settings, whatever screen or tool saves it, goes to the client notice and
+        // to RügerTek BEFORE it is saved, while the settings in use are still the client's (SupportSensitiveActions).
+        // Setting names only, never a value.
+        $mail = $this->mailChanges($settings);
+        if ($mail !== []) {
+            app(SupportSensitiveActions::class)->report(SupportSensitiveActions::MAIL_CHANGED, ['fields' => $mail]);
+        }
         EditorialActor::run($actor, fn () => app(ContentRevisionLedger::class)->transaction(function () use ($actor, $settings) {
             foreach ($settings as $key => $value) {
                 $existing = Setting::where('key', $key)->first();
@@ -69,6 +78,39 @@ final class SettingOperations
 
             Setting::clearCache();
         }, 3));
+    }
+
+    /**
+     * The email settings (MailSettings::SETTING_KEYS) this save really changes, by the rules of persist(): a setting
+     * without its row is not saved, an empty secret keeps the stored one and booleans compare as booleans.
+     *
+     * @param  array<string, mixed>  $settings
+     * @return list<string>
+     */
+    private function mailChanges(array $settings): array
+    {
+        $input = array_intersect_key($settings, array_flip(MailSettings::SETTING_KEYS));
+        if ($input === []) {
+            return [];
+        }
+        $existing = Setting::query()->whereIn('key', array_keys($input))->pluck('key')->all();
+        $changed = [];
+        foreach ($input as $key => $value) {
+            if (! in_array($key, $existing, true)) {
+                continue;
+            }
+            $stored = Setting::get($key);
+            $differs = match (true) {
+                in_array($key, MailSettings::SECRET_KEYS, true) => is_string($value) && $value !== '' && ! hash_equals((string) $stored, $value),
+                $key === 'mail_enabled' => filter_var($value, FILTER_VALIDATE_BOOLEAN) !== filter_var($stored, FILTER_VALIDATE_BOOLEAN),
+                default => trim((string) $value) !== trim((string) $stored),
+            };
+            if ($differs) {
+                $changed[] = $key;
+            }
+        }
+
+        return $changed;
     }
 
     /**

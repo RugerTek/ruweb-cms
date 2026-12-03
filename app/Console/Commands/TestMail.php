@@ -12,7 +12,7 @@ class TestMail extends Command
 {
     protected $signature = 'mail:test {email : Destination email address}';
 
-    protected $description = 'Send a test email with the provider chosen in Admin > Email (Brevo or SMTP).';
+    protected $description = 'Send a test email with the provider chosen in Admin > Email (Brevo or SMTP), or the .env mailer while the panel is incomplete.';
 
     public function handle(MailSettings $mail): int
     {
@@ -27,7 +27,7 @@ class TestMail extends Command
         if (! $mail->configured()) {
             $this->error($mail->provider() === MailSettings::PROVIDER_SMTP
                 ? 'SMTP is not complete: set the server and port in Admin > Email.'
-                : 'No Brevo API key configured (Admin > Email or BREVO_API_KEY env).');
+                : 'No Brevo API key configured (Admin > Email or BREVO_API_KEY env) and no mailer in .env (MAIL_MAILER).');
 
             return self::FAILURE;
         }
@@ -35,7 +35,11 @@ class TestMail extends Command
         $mail->apply();
         $fromAddress = Setting::get('mail_from_address') ?: config('mail.from.address');
         $fromName = Setting::get('mail_from_name') ?: config('mail.from.name');
-        $provider = $mail->provider() === MailSettings::PROVIDER_SMTP ? 'SMTP ('.$mail->smtpHost().':'.$mail->smtpPort().')' : 'Brevo';
+        $provider = match (true) {
+            $mail->source() === MailSettings::SOURCE_SERVER => $mail->serverLabel().' (.env)',
+            $mail->provider() === MailSettings::PROVIDER_SMTP => 'SMTP ('.$mail->smtpHost().':'.$mail->smtpPort().')',
+            default => 'Brevo',
+        };
 
         $this->info("Sending test email via {$provider}...");
         $this->line("  From: {$fromName} <{$fromAddress}>");

@@ -3,6 +3,7 @@
 @section('title', __('support.title'))
 
 @section('content')
+@inject('sensitive', 'App\Services\SupportAccess\SupportSensitiveActions')
 <div class="mb-6">
     <h1 class="text-lg font-semibold text-white">{{ __('support.title') }}</h1>
     <p class="text-sm text-gray-500 mt-0.5">{{ __('support.subtitle') }}</p>
@@ -84,7 +85,11 @@
                             @if ($session->audits->isNotEmpty())
                                 <ul class="mt-1 space-y-0.5">
                                     @foreach ($session->audits as $audit)
-                                        <li class="text-sm text-gray-300">{{ $summary->describe($audit) }}</li>
+                                        <li class="text-sm text-gray-300">{{ $summary->describe($audit) }}
+                                            @foreach ($sensitive->linesForAudit($audit) as $line)
+                                                <span class="block text-amber-200/90" data-support-actions>{{ $line }}</span>
+                                            @endforeach
+                                        </li>
                                     @endforeach
                                 </ul>
                                 @if ($session->changes_count > $session->audits->count())

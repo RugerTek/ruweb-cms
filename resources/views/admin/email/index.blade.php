@@ -6,7 +6,8 @@
 {{--
     Admin > Email (docs/operations/email.md). The provider radio shows the Brevo or SMTP fields; secrets are
     write-only (empty field = keep the stored one). The status box comes from App\Services\Mail\MailSettings::summary():
-    off, incomplete or active, plus the last delivery error without secrets.
+    off, incomplete or active, where it is configured (`source`: this panel, or the server's .env when the panel is
+    incomplete; the panel wins), plus the last delivery error without secrets.
 --}}
 @php
     $input = 'w-full bg-[#1a1a1a] border border-white/10 text-white text-sm rounded-md px-3 py-2 placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500/50';
@@ -14,6 +15,8 @@
     $field = fn (string $key) => __('admin.settings_fields.'.$key.'.label');
     $help = fn (string $key) => __('admin.settings_fields.'.$key.'.help');
     $providerLabel = __('admin.email_provider_'.$status['provider']);
+    $serverLabel = $status['server']['label'] ?? null;
+    $fromServer = $status['source'] === 'server';
 @endphp
 <div class="mb-6 flex items-start justify-between gap-4">
     <div>
@@ -27,13 +30,22 @@
 </div>
 
 <div class="mb-6 rounded-xl p-4 text-sm ring-1 {{ $status['active'] ? 'bg-emerald-500/10 ring-emerald-500/20 text-emerald-400' : 'bg-amber-500/10 ring-amber-500/20 text-amber-300' }}"
-     data-mail-status="{{ $status['active'] ? 'active' : ($status['enabled'] ? 'incomplete' : 'disabled') }}">
-    @if ($status['active'])
+     data-mail-status="{{ $status['active'] ? 'active' : ($status['enabled'] ? 'incomplete' : 'disabled') }}" data-mail-source="{{ $status['source'] ?? 'none' }}">
+    @if ($status['active'] && $fromServer)
+        <p>{{ __('admin.email_status_active_server', ['server' => $serverLabel]) }}</p>
+    @elseif ($status['active'])
         <p>{{ __('admin.email_status_active', ['provider' => $providerLabel]) }}</p>
+    @elseif ($fromServer)
+        <p>{{ __('admin.email_status_server_off', ['server' => $serverLabel]) }}</p>
     @elseif ($status['enabled'])
         <p>{{ __('admin.email_status_incomplete', ['provider' => $providerLabel]) }}</p>
     @else
         <p>{{ __('admin.email_status_disabled') }}</p>
+    @endif
+    @if ($fromServer)
+        <p class="mt-1 text-gray-400">{{ __('admin.email_status_server_fallback') }}</p>
+    @elseif ($status['source'] === 'panel' && $serverLabel)
+        <p class="mt-1 text-gray-400" data-mail-server-overridden>{{ __('admin.email_status_server_overridden', ['server' => $serverLabel]) }}</p>
     @endif
     @if ($status['last_error'])
         <p class="mt-2 text-red-400" data-mail-last-error>

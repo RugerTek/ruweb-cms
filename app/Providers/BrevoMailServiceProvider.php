@@ -52,6 +52,10 @@ class BrevoMailServiceProvider extends ServiceProvider
 
     protected function resolveApiKey(array $config): string
     {
+        // A mailer built from .env only (MailSettings::alertMailer()): the panel's key never applies.
+        if (! empty($config['server_only'])) {
+            return (string) ($config['key'] ?? '');
+        }
         try {
             if (Schema::hasTable('settings')) {
                 $key = trim((string) Setting::get('brevo_api_key'));

@@ -20,7 +20,7 @@ self-hosted RuWeb (the client's own SMTP) alike; a shop without email is describ
 | Test email from the console | `php artisan mail:test` (`app/Console/Commands/TestMail.php`) |
 | Settings | `app/Support/SettingDefaults.php` (group `email`), `database/migrations/2026_11_26_000001_add_smtp_mail_settings.php` |
 | Texts | `lang/es/admin.php`, `lang/en/admin.php` (`settings_fields.*`, `email_*`) |
-| Tests | `tests/Feature/MailSmtpSettingsTest.php`, `tests/Feature/CheckoutEndToEndTest.php` (a shop without email) |
+| Tests | `tests/Feature/MailSmtpSettingsTest.php`, `tests/Feature/MailServerEnvStatusTest.php` (.env only, panel only, both, neither), `tests/Feature/CheckoutEndToEndTest.php` (a shop without email) |
 
 ## Settings
 
@@ -48,7 +48,8 @@ so it can be prepared first. The screen only writes the keys above (`EmailContro
 | Method | True when |
 |---|---|
 | `enabled()` | The switch is on. Senders check this one: off = skip and log. |
-| `configured()` | The chosen provider can connect: the Brevo key (panel or env), or SMTP host and port. |
+| `panelConfigured()` | The provider chosen in the panel is complete with panel values: the Brevo key, or SMTP host and port. |
+| `configured()` | Email can connect: `panelConfigured()`, or the server's `.env` can send on its own (see below). |
 | `active()` | Both. This is what the panel shows as «activo», what removes the shop warning and what makes the buyer's order page mention the email. |
 | `mailer()` | `brevo` or `smtp` when the chosen provider is complete; otherwise the deployment's `MAIL_MAILER`, so a setup done only in `.env` keeps working. |
 
@@ -57,11 +58,42 @@ when SMTP is chosen and complete (with a 15 s timeout, so a wrong host fails ins
 the chosen mailer the default while sending is active, and sets the sender. Without the `settings` table
 (installer, first deploy) it keeps the `.env` values.
 
+## Where it is configured
+
+`source()` says where the email that goes out is configured, and Admin > Email shows it (`data-mail-source`):
+
+| Panel provider complete | `.env` can send | `source()` | Admin > Email shows | Sends with |
+|---|---|---|---|---|
+| no | no | `null` | off, or «activado pero falta completar» with the switch on | nothing (test email refused) |
+| no | yes | `server` | «configurado en el servidor (.env): SMTP host:port / Brevo (BREVO_API_KEY)», on or off by the switch | the `.env` mailer |
+| yes | no | `panel` | the panel provider | the panel provider |
+| yes | yes | `panel` | the panel provider, plus a note that `.env` also has email and the panel wins | the panel provider |
+
+**The panel always wins.** While its provider is incomplete the site falls back to `.env`, exactly as `mailer()`
+resolves it: with Brevo chosen (the default) `BREVO_API_KEY` comes first, then `MAIL_MAILER`; with SMTP chosen,
+`MAIL_MAILER`. `.env` counts as able to send when that mailer delivers: `smtp` with a `MAIL_HOST` (or `MAIL_URL`)
+other than Laravel's placeholder `127.0.0.1:2525` (what `config/mail.php` fills in without `MAIL_HOST`/`MAIL_PORT`,
+and `.env.example`'s values; a local server on a real port, such as `127.0.0.1:25`, counts),
+`brevo` with a key, `failover` or `roundrobin` when one of their mailers counts (Laravel's default `failover` is the
+placeholder `smtp` and then `log`, so it does not), or any other real transport (`sendmail`, `ses`…); `log` and
+`array` never count.
+**The switch gates both**: a `.env` setup with «Activar envío de emails» off still sends no order, contact or
+connector email, and the screen says so. Only the host and port are shown (`server()`, `serverLabel()`); the `.env`
+user, password and key never are. `apply()` keeps the `.env` values it overwrites under `mail.ruweb_server`, so the
+screen still describes them when the panel replaces them.
+
+The sender (`fromAddress()`) is the panel's, else `MAIL_FROM_ADDRESS`; Laravel's placeholder `hello@example.com`
+counts as none. The same goes for the name (`fromName()`): the panel's, else `MAIL_FROM_NAME` (which falls back to
+`APP_NAME`); Laravel's default «Laravel» counts as none. The Dashboard task «Configurar envío de email» is done when email is active and has a real sender,
+from either place.
+
 ## Test email and errors
 
-«Enviar correo de prueba» sends with the **saved** settings through the chosen provider. On failure the panel shows
+«Enviar correo de prueba» sends with the **saved** settings through the chosen provider, or through the `.env`
+mailer while the panel is incomplete. On failure the panel shows
 the provider's real error (connection refused, authentication failed, certificate…) with any secret replaced by
-`[oculto]`. The last failure of any email (test, queued order email, contact notification) is kept with its date and
+`[oculto]` (`scrub()`: the panel's SMTP password and Brevo key, `BREVO_API_KEY`, `MAIL_PASSWORD`, and the user and
+password inside `MAIL_URL`, as written and decoded). The last failure of any email (test, queued order email, contact notification) is kept with its date and
 provider and shown on Admin > Email until an email goes out again. `php artisan mail:test` does the same from the
 console.
 
@@ -76,7 +108,8 @@ Common SMTP errors:
 
 ## MCP
 
-`cms_capabilities` returns `mail`: provider, `enabled`, `configured`, `active`, sender address, whether the Brevo
+`cms_capabilities` returns `mail`: provider, `enabled`, `configured`, `active`, `source` (`panel`, `server` or
+null), `panel_configured`, `server` (the `.env` mailer, host, port and label, or null), sender address, whether the Brevo
 key and the SMTP user and password are set (never their values), SMTP host, port and encryption, `last_error` and
 this guide. The settings themselves are read and written with `settings_get` / `settings_update` like any other
 setting, with secrets masked on read.
@@ -84,7 +117,7 @@ setting, with secrets masked on read.
 ## Hosted and self-hosted
 
 - **Hosted RuWeb:** RugerTek's Brevo key goes in `BREVO_API_KEY` (or the panel); the client only turns sending on
-  and sets the sender.
+  and sets the sender. Admin > Email shows it as configured on the server.
 - **Self-hosted:** the client picks **Servidor SMTP** and enters the data of their hosting or mail provider; no
   `.env` change is needed.
 

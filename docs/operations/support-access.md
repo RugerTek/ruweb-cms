@@ -167,6 +167,8 @@ other site at risk.
 | `RUWEB_SUPPORT_OPERATOR_DOMAIN` | Domain of operator emails; default `rugertek.com`. |
 | `RUWEB_SUPPORT_RETENTION_DAYS` | Days the record is kept; default 365. |
 | `RUWEB_SUPPORT_DEV_PRIVATE_KEY` | Development only: P-256 signing key (PKCS#8 PEM body) for `support:issue-pass`. Ignored unless `APP_ENV` is `local` or `testing`. Never set it on a real site: with `APP_ENV=production` it turns support access off. |
+| `RUWEB_SUPPORT_ALERT_EMAIL` | RügerTek's address for the [sensitive actions](#sensitive-actions); empty: nothing is mailed. Set it on every site RügerTek hosts. |
+| `RUWEB_SUPPORT_ALERT_MAILER` | Laravel mailer (`config/mail.php`) those alerts leave by, with the `.env` values only; empty: `MAIL_MAILER`, then Brevo with `BREVO_API_KEY`. Never Admin > Email. See [Server Mail for the Alerts](#server-mail-for-the-alerts). |
 | `RUWEB_SUPPORT_CLIENT_CAN_DISABLE` | Whether the client's administrators may turn support access off; default `true` (self-hosted sites). `false` on sites RügerTek hosts and manages, see [Turning It Off](#turning-it-off). |
 
 They are read in `config/cms.php` under `support_access`, together with the fixed limits (`max_pass_lifetime` 30,
@@ -221,7 +223,11 @@ administrators a notice for each support entry of the last 7 days:
 
 «hoy», «ayer» or the date, in the site's time zone. With more than one entry it adds «Y N ingresos más en los últimos
 7 días» and links to the full list. «Entendido» hides the entries so far for that administrator only
-(`support_notice_dismissals`); a later entry shows the notice again. Editors and the support accounts never see it.
+(`support_notice_dismissals`); a later entry shows the notice again, and so does a [sensitive
+action](#sensitive-actions) support does after that moment, even inside a session that was already open when the client
+closed it: actions are compared by their own time (`support_audit.at`), not by when the session started, and the
+notice lists only the ones after the dismissal (`SupportNotices::since()`). Editors and the support accounts never see
+it.
 
 ## Support Accounts
 
@@ -285,6 +291,50 @@ password of an account, and whatever support creates says who created it.
   change the email (the address that receives reset links): `UpdateUserRequest` refuses both. Instead, «Enviar enlace
   para cambiar la contraseña» (`POST /admin/users/{user}/password-reset`, any administrator) sends the standard reset
   link to the user's current email.
+- **Custom code** (`can_manage_custom_code`) is granted only from a `desarrollo` session: for `operacion` and
+  `gerencia` the checkbox is hidden and both requests answer `prohibited`.
+
+## Sensitive Actions
+
+Some support actions touch access to the site: a user created, the administrator role or custom code granted, the
+email settings changed (provider, server, key, sender) and a password reset link sent. An operator could use them to
+keep an account whose password they know: an administrator created with an address of their own, or the site's email
+pointed at their own server before a reset link. The client is not technical and is not asked to do anything about
+it; RügerTek keeps the check (`App\Services\SupportAccess\SupportSensitiveActions`):
+
+- Each one is kept on the request's record (`support_audit.actions`: names, emails and setting names, never a value
+  or a secret) and read in plain words in the [client notice](#client-notice), under «Lo que hizo soporte:», e.g.
+  «Creó el usuario Laura (laura@cliente.com.py), con rol de administrador.» Up to 5 lines, then «Y N cosas más en
+  Actividad de soporte». The same tone as the rest of the notice: a service record, not an alarm.
+- Each one is mailed at once to `RUWEB_SUPPORT_ALERT_EMAIL` (RügerTek's address; empty: nothing is mailed):
+  site, operator, action, who it affected, when and the session's reason (`App\Mail\SupportActionAlert`, always in
+  Spanish), by the **server's own mail**, never by the one configured in Admin > Email (see below).
+- A change to the email settings is caught wherever it is saved: Admin > Email, or any other screen or tool that
+  reaches `SettingOperations::persist()` (the shared save of every settings row). It is reported **before** it is
+  saved. Besides, each settings screen saves only its own settings: Ajustes ignores the email, analytics, header and
+  footer groups (`shop` stays, since `shop_mode` has its own rules), Encabezado only the `header` group and the logo, Pie
+  only the `footer` group and the logo (`PersistsSettings::onlySettingsOf()` / `withoutSettingsOf()`); a crafted request
+  with `smtp_host` on another screen changes nothing.
+- The same lines show in Actividad de soporte (list and detail) and in `support_activity_list` (`actions`).
+- A failed alert never blocks the action. It is logged as an error and kept on the entry (`alert`: `failed`, or
+  `no_server_mail` when the server has no mail of its own), and Actividad de soporte says under the action that the
+  email notice to RügerTek did not go out.
+- Only changes count: saving the email screen with the same values, or editing a name, is not an action.
+
+### Server Mail for the Alerts
+
+Support can change Admin > Email (provider, SMTP server, key, sender): it is normal support work. So the alerts never
+use it. Otherwise, with the site's email switched off the alert would be lost silently, and after pointing the site at
+a server of their own the next alerts would go through it. `MailSettings::alertMailer()` takes the mailer from `.env`
+only: `RUWEB_SUPPORT_ALERT_MAILER` when set, otherwise `MAIL_MAILER`, otherwise Brevo with `BREVO_API_KEY`. The `smtp`
+and `brevo` mailers are registered again as `ruweb_server_smtp` / `ruweb_server_brevo` with the `.env` values that
+`MailSettings::apply()` keeps on boot before writing the panel's over them. The sender is `MAIL_FROM_ADDRESS` when it is
+real.
+
+**Sites RügerTek hosts need real mail in their `.env`** (for example `MAIL_MAILER=smtp` with RügerTek's SMTP and
+`MAIL_FROM_ADDRESS`, or `BREVO_API_KEY`), plus `RUWEB_SUPPORT_ALERT_EMAIL`. With `log`, `array` or Laravel's
+placeholder SMTP (`127.0.0.1:2525`, as in `.env.example`) there is nothing to send with: each alert is logged as an
+error that names `RUWEB_SUPPORT_ALERT_MAILER` and shows as not sent in Actividad de soporte.
 
 ## Support Sessions
 
@@ -347,8 +397,10 @@ is kept.
 
 Admin > Actividad de soporte (`/admin/support-activity`, administrators only, the client's included; editors get 403)
 starts with the switch, then lists every session: operator, email, role, **reason and ticket**, when, state, duration,
-number of changes and page views, and the first changes as readable lines. The detail page shows the session data
-(reason, ticket, IP, browser, issuer, how it ended) and every entry with its submitted field names and status. The
+number of changes and page views, and the first changes as readable lines, each with its [sensitive
+actions](#sensitive-actions) in words. The detail page shows the session data (reason, ticket, IP, browser, issuer,
+how it ended) and every entry with its submitted field names, status and sensitive actions (with a line when the
+email notice to RügerTek did not go out). The
 same data, plus `meta.access`, is available read-only to agents through `support_activity_list`.
 
 `SupportActivitySummary` builds the readable lines from the route and subject only:

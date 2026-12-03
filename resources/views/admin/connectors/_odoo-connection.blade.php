@@ -1,7 +1,8 @@
 {{--
     Odoo connection form (part of admin/connectors/odoo.blade.php): URL, database, login, API key (write only: the
     field is always empty and typing replaces the saved key), key expiry date, transport (advanced) and the guide to
-    create a key in Odoo. "Save and test" saves and runs "Test connection" in one go.
+    create a key in Odoo. "Save and test" saves and runs "Test connection" in one go. While records are paired with
+    Odoo ids, a choice for another address or database: pair again (forget the ids) or keep the links.
 --}}
 <section id="odoo-connection" class="{{ $section }}" aria-labelledby="odoo-connection-title">
     <h2 id="odoo-connection-title" class="text-sm font-semibold text-white">{{ __('odoo.connection_title') }}</h2>
@@ -77,6 +78,21 @@
                 @error('transport')<p class="text-red-400 text-xs mt-1" role="alert">{{ $message }}</p>@enderror
             </div>
         </div>
+        @if($rematch['paired'])
+            <fieldset class="rounded-md border border-amber-500/20 bg-amber-500/5 p-3 space-y-2" data-odoo-rematch-choice>
+                <legend class="px-1 text-xs font-medium text-amber-200">{{ __('odoo.rematch_choice_legend') }}</legend>
+                <p class="text-xs text-gray-400">{{ __('odoo.rematch_choice_help') }}</p>
+                <label class="flex items-start gap-2 text-sm text-gray-300">
+                    <input type="radio" name="rematch" value="rematch" class="mt-1 border-white/20 bg-[#1a1a1a]" @checked(old('rematch') === 'rematch')>
+                    <span>{{ __('odoo.rematch_choice_rematch') }}</span>
+                </label>
+                <label class="flex items-start gap-2 text-sm text-gray-300">
+                    <input type="radio" name="rematch" value="keep" class="mt-1 border-white/20 bg-[#1a1a1a]" @checked(old('rematch') === 'keep')>
+                    <span>{{ __('odoo.rematch_choice_keep') }}</span>
+                </label>
+                @error('rematch')<p class="text-red-400 text-xs" role="alert">{{ $message }}</p>@enderror
+            </fieldset>
+        @endif
         <div class="flex flex-wrap gap-2">
             <button type="submit" class="{{ $primary }}">{{ __('connectors.action_save') }}</button>
             <button type="submit" name="then_test" value="1" class="{{ $secondary }}">{{ __('odoo.action_save_and_test') }}</button>
