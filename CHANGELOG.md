@@ -6,6 +6,23 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
 - Regla práctica: **MINOR** para features/cambios funcionales, **PATCH** para fixes/docs/ajustes menores.
 - Nota: el commit raíz `4c90c74` sólo creó `.gitignore`/`README` (scaffolding), por eso no se considera un “release” funcional.
 
+## 1.6.1 - 2026-12-03
+
+- **Odoo: «Volver a emparejar».** Al guardar otra dirección o base de Odoo con vínculos existentes, el panel pregunta si es otro Odoo (re-emparejar) o el mismo (conservar). Botón «Volver a emparejar» en Estado, con confirmación y cantidades: borra los vínculos de productos, variantes y clientes y olvida el registro en Odoo de los pedidos y consultas enviados (no se reenvían), y vuelve a emparejar por SKU; no borra nada de la web ni escribe en Odoo. Rechaza si hay una sincronización o un envío a Odoo en curso. Queda registrado (fecha, quién, motivo). MCP: `odoo_rematch` (con `confirm: true`) y aviso `odoo_links_kept` en `connectors_update`.
+- **Pedidos: «Copiar enlace del pedido»** en el detalle del pedido: copia el mismo enlace del correo de confirmación (se pide al servidor al hacer clic, el token no queda en la página), para mandarlo por WhatsApp cuando el correo no sale. Cada copia queda en el log.
+- **Correo configurado en el servidor (.env):** Admin > Email, el Dashboard, `mail:test` y `cms_capabilities` muestran el estado real (SMTP host:puerto o Brevo por `BREVO_API_KEY`, sin secretos) en vez de «apagado»; el correo de prueba sale también con solo `.env`. La precedencia no cambia: gana el panel si está completo.
+- **Revisión de Claude Ship:**
+  - «Volver a emparejar» ya no borra el registro de los pedidos y consultas enviados: quedan «enviados» sin el id de la base anterior y marcados `previous_database`, así un pedido por transferencia o efectivo (que se encola al crearse y otra vez al marcarse pagado) no se manda a la nueva base. El pedido muestra «Se envió a la base de Odoo anterior (S00042)» sin «Abrir en Odoo», y la confirmación cuenta como enviados solo los que de verdad se enviaron (los en espera o con error se vuelven a mandar).
+  - Re-emparejar y `odoo:send-outbox` comparten un lock (`OdooOutbox::LOCK`, tomado por cada envío): no se re-empareja mientras un pedido viaja a Odoo (sería guardado con el id de la base anterior) ni se envía durante el re-emparejado.
+  - «Guardar y probar» con re-emparejado conserva el recordatorio de revisar lista de precios, almacén, producto de envío y equipos; el error del botón de re-emparejar aparece una sola vez (en Estado).
+  - Correo por `.env`: `MAIL_MAILER=smtp` sin `MAIL_HOST` (Laravel completa `127.0.0.1:2525`) ya no cuenta como configurado; los errores ocultan también `MAIL_PASSWORD` y el usuario y la clave de `MAIL_URL`; el nombre de remitente «Laravel» (APP_NAME por defecto) no completa la tarea del Dashboard.
+  - «Copiar enlace del pedido» queda sin herramienta MCP a propósito, con la exención y su motivo en `docs/operations/mcp.md` (el enlace es la llave del pedido y las claves MCP de solo lectura leen todos los pedidos).
+- **Segunda revisión de Claude Ship:**
+  - «Volver a emparejar» vacía también los ids de Odoo de Funciones (lista de precios, almacén, producto de envío, equipos y categoría o etiqueta del filtro): eran de la base anterior y la corrida del catálogo y los envíos arrancan en menos de un minuto. Los mensajes piden elegirlos de nuevo después de probar la conexión.
+  - Guardar una dirección de Odoo después de haberla vaciado vuelve a preguntar si es otro Odoo cuando quedan vínculos de la base anterior.
+  - Correo por `.env`: `MAIL_MAILER=failover` o `roundrobin` cuenta como configurado solo si alguno de sus mailers entrega (el `failover` de Laravel por defecto es el SMTP de ejemplo y después el log).
+  - «Copiar enlace del pedido» admite hasta 30 pedidos por minuto por usuario.
+
 ## 1.6.0 - 2026-11-30
 
 - Conector **Odoo** (Conectores › Gestión del negocio), con tres funciones que se prenden por separado: catálogo Odoo → web (productos, variantes, precios, stock por almacén e imágenes; filtro por publicados/categoría/etiqueta; «mantener lo cargado a mano» u «Odoo manda»; los productos nuevos entran como borrador), pedidos web → Odoo (`sale.order` con su cliente, en presupuesto o confirmado; al pagarse o, con transferencia/efectivo, al crearse) y formularios de contacto → CRM (`crm.lead` con fuente y medio).

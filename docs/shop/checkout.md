@@ -185,6 +185,16 @@ alike) and MCP share the same operations. Admin > Orders lists orders with filte
 and shows items, delivery, every attempt with what the provider reported (summarised: never raw payloads, tokens or
 keys), and a flag on orders with a charge to review ([payments.md](payments.md#stray-charges-late-payment-and-another-amount)).
 
+**Copy order link** («Copiar enlace del pedido», `resources/views/admin/orders/_link.blade.php`) gives whoever may
+resend the email the order page link to send by WhatsApp when the email did not go out. It is the very URL of the
+confirmation email (`OrderPlacedCustomer::orderUrl()`), so it grants nothing more: it does not expire and works while
+the catalog is on. The page never contains the token: the button asks `admin.orders.link` (POST, JSON,
+`Cache-Control: no-store`, `App\Http\Controllers\Admin\OrderLinkController`, at most 30 a minute per user, logged with
+the order and user ids) and
+copies it, or shows it selected for a manual copy when the browser refuses the clipboard. An order whose encrypted
+token cannot be read (another `APP_KEY`) keeps the button disabled with the reason; the customer's link still works.
+There is no MCP tool for it, on purpose: see the exemption in [mcp.md](../operations/mcp.md#orders-and-payments).
+
 ## Scheduled clean-up
 
 Both commands are scheduled in `routes/console.php` and run whatever the shop mode.
@@ -209,5 +219,5 @@ travel encrypted but stop working on another domain or `APP_KEY` ([payments.md](
 Bancard for `tests/Support/FakeBancard.php`. `tests/Support/CheckoutFixtures.php` builds products with stock, carts
 and orders, and `tests/Support/FakePaymentProvider.php` is an iframe provider without Bancard. Files:
 `CheckoutContractsTest` (tables, routes, readiness, reserved slugs), `CartTest`, `CheckoutFlowTest` (anti-spam,
-totals, token, order page), `OrderOperationsTest`, `PaymentOperationsTest`, `OrderMailTest`, `AdminOrdersTest`,
+totals, token, order page), `OrderOperationsTest`, `PaymentOperationsTest`, `OrderMailTest`, `AdminOrdersTest`, `AdminOrderLinkTest`,
 `McpOrdersTest`, and `CheckoutEndToEndTest` (full purchases through the panel and the public pages: a manual payment confirmed by hand up to delivery, Bancard against the fake, and a shop without email that sells and sends nothing); Bancard tests are listed in [payments.md](payments.md#tests).

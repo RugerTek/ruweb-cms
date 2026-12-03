@@ -44,7 +44,7 @@ class ToolRegistry
     /** The Odoo card's actions (docs/operations/odoo.md#mcp); its status is `odoo_status` in connectors_get. */
     private static function odooTools(): array
     {
-        $tool = fn ($name, $description, $properties) => ['name' => 'odoo_'.$name, 'description' => $description.' Administrator only, full credential scope. The Odoo API key is set only in the admin panel and never returned.', 'inputSchema' => ['type' => 'object', 'properties' => $properties ?: new \stdClass, 'required' => []]];
+        $tool = fn ($name, $description, $properties, $required = []) => ['name' => 'odoo_'.$name, 'description' => $description.' Administrator only, full credential scope. The Odoo API key is set only in the admin panel and never returned.', 'inputSchema' => ['type' => 'object', 'properties' => $properties ?: new \stdClass, 'required' => $required]];
 
         return [
             $tool('test', '«Probar conexión»: asks Odoo now with the saved connection (version, transport, installed apps, permissions) and stores the result. Answers ok, error (reason and message, never Odoo\'s raw answer) and odoo_status.', []),
@@ -54,6 +54,9 @@ class ToolRegistry
             $tool('retry', '«Reintentar»: puts the failed sending of one order (order_id) back in the queue to Odoo («Reintentar ahora» when it is still pending and waiting for a later attempt: due at once, attempts kept), or without order_id every failed order and contact form. The scheduler sends them within a minute. Answers queued and odoo_status.', [
                 'order_id' => ['type' => 'integer', 'minimum' => 1],
             ]),
+            $tool('rematch', '«Volver a emparejar»: the site moved to another Odoo database, so every id of the previous one is forgotten (product, variant and customer links; sent orders and contact forms forget their Odoo record and are not sent again) and the whole catalog is read again: products pair again by internal reference (SKU) and from then on only get price and stock; linked products without a reference come back as new drafts. Deletes no product, order or form of the site and writes nothing in Odoo. Refused while a catalog run is going or an order or form is being sent to Odoo. Answers forgotten (counts: orders and leads are the ones already sent, which are not sent again) and odoo_status (rematch.last).', [
+                'confirm' => ['type' => 'boolean', 'description' => 'Must be true: this cannot be undone (the links are rebuilt by the next catalog runs).'],
+            ], ['confirm']),
         ];
     }
 

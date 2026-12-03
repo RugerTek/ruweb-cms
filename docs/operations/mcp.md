@@ -93,7 +93,7 @@ Defined in `app/Mcp/ToolRegistry.php`:
 | Shop catalog (only while the shop catalog is on) | `products_list`, `products_get`, `products_create_draft`, `products_update_draft`, `products_update`, `products_publish`, `products_delete` |
 | Orders and payments (catalog on, while selling or while orders exist) | `orders_list`, `orders_get`, `orders_transition`, `orders_note`, `payments_confirm`, `payments_fail`, `payments_refund` |
 | Payment methods and shipping (catalog on; administrator only) | `payment_methods_list`, `payment_methods_update`, `shipping_zones_list`, `shipping_zones_update` |
-| Connectors (administrator only) | `connectors_list`, `connectors_get`, `connectors_preview`, `connectors_update`, `connectors_rotate_token`, `odoo_test`, `odoo_sync`, `odoo_retry` |
+| Connectors (administrator only) | `connectors_list`, `connectors_get`, `connectors_preview`, `connectors_update`, `connectors_rotate_token`, `odoo_test`, `odoo_sync`, `odoo_retry`, `odoo_rematch` |
 | Taxonomies | `taxonomies_list`, `taxonomies_get`, `taxonomies_create`, `taxonomies_update`, `taxonomies_translate`, `taxonomies_delete` |
 | Media | `media_list`, `media_get`, `media_update_metadata`, `media_authorize_upload`, `media_usages`, `media_delete` |
 | Settings | `settings_list`, `settings_get`, `settings_update`, `settings_update_batch`, `settings_reset` |
@@ -193,6 +193,14 @@ uses; `App\Policies\OrderPolicy` decides the role.
   outcome as payment events `late_payment_reversed`, `late_payment_review` and `late_payment_resolved`. Marking a
   charge in review as resolved is a panel action, with no tool
   ([../shop/payments.md](../shop/payments.md#stray-charges-late-payment-and-another-amount)).
+- «Copiar enlace del pedido» (order detail) is a panel action with no tool, on purpose (exemption to the rule of
+  [mcp-surface.md](mcp-surface.md)). The link is the order's access token: whoever has it sees the customer's data
+  and can pay the order, it never expires, and it is meant for a person to paste into WhatsApp. Through MCP any CMS
+  role with a read-only key reads orders (`orders_list`, `orders_get`), so a tool would let any agent key collect a
+  working link for every order; the orders tools promise above never to return it. The panel hands it out one order
+  at a time, by POST, to a signed-in user, at most 30 a minute (`throttle:30,1`), and logs each copy. An agent that
+  needs the customer to get the order asks
+  a person to copy the link in the panel.
 
 REST mirror (`routes/mcp-shop-checkout.php`): `GET /mcp/orders`, `GET /mcp/orders/{order}`,
 `POST /mcp/orders/{order}/transition`, `POST /mcp/orders/{order}/note`, `POST /mcp/payments/{payment}/confirm`,
@@ -247,21 +255,27 @@ through `App\Services\Connectors\ConnectorOperations`, the operation the panel u
   `connected`, `tested_at`, `version`, `transport`, `modules`, `language` (Odoo code the catalog is read in, or null),
   `features` (per feature `enabled`, `available`, `missing_modules`), `catalog` (`status`, `last_run_at`, `last_success_at`, `requested`, `progress`, `counts`,
   `errors`, `consecutive_failures`, `failing`), `queue` (`pending`, `failed`), `api_key_saved`, `api_key_expires_on`,
-  `api_key_days_left`, `api_key_warning` and `api_key_location`. Read-only: nothing is asked to Odoo. **The API key is
+  `api_key_days_left`, `api_key_warning`, `api_key_location` and `rematch` (`links`, and `last`: the last «Volver a
+  emparejar» with `at`, `reason`, `by`, `counts`). Read-only: nothing is asked to Odoo. **The API key is
   saved only in the panel and never appears in any response.** `connectors_update` changes the features and their
   settings, and the connection (`url`, `database`, `login`, `transport`, `api_key_expires_on`) through the panel's
-  operation: the URL is reduced to its https origin and the last test is forgotten. `odoo` has no feed, so
+  operation: the URL is reduced to its https origin and the last test is forgotten; another address or database keeps
+  the links to the previous Odoo and answers the warning `odoo_links_kept`. `odoo` has no feed, so
   `connectors_preview` and `connectors_rotate_token` answer `-32602`. The card's actions are tools of their own:
   `odoo_test` («Probar conexión»: asks Odoo now and answers `ok`, `error` with `reason` and `message`, never Odoo's raw
   answer, and `odoo_status`), `odoo_sync {full?}` («Sincronizar ahora», or «Sincronizar todo» with `full`; the
-  scheduler runs it within a minute) and `odoo_retry {order_id?}` («Reintentar» of one order, or every failed order and
-  contact form; answers `queued`).
+  scheduler runs it within a minute), `odoo_retry {order_id?}` («Reintentar» of one order, or every failed order and
+  contact form; answers `queued`) and `odoo_rematch {confirm: true}` («Volver a emparejar» after moving to another Odoo
+  database: forgets every Odoo id, empties the Odoo ids of the feature settings (pick them again with
+  `connectors_update` after `odoo_test`) and pairs the catalog again by internal reference; orders and contact forms
+  already sent stay sent and are not sent again; deletes nothing of the site; `-32602` while a catalog run or a send to Odoo
+  is going on; answers `forgotten`).
 - `connectors_list`, `connectors_get` and `connectors_preview` are allowed to read-only and draft-only credentials
   (still administrator only); `connectors_update`, `connectors_rotate_token` and the `odoo_*` tools need full scope.
 
 REST mirror: `GET /mcp/connectors`, `GET /mcp/connectors/{connector}`, `GET /mcp/connectors/{connector}/preview`,
 `PATCH /mcp/connectors/{connector}`, `POST /mcp/connectors/{connector}/rotate-token`, `POST /mcp/connectors/odoo/test`,
-`POST /mcp/connectors/odoo/sync`, `POST /mcp/connectors/odoo/retry`.
+`POST /mcp/connectors/odoo/sync`, `POST /mcp/connectors/odoo/retry`, `POST /mcp/connectors/odoo/rematch`.
 
 ### Partial content edits
 
