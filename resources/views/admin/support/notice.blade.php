@@ -15,6 +15,22 @@
                     <span class="text-amber-200/70">({{ __('support.ticket_line', ['ticket' => $latestEntry->ticket]) }})</span>
                 @endif
             </p>
+            @php
+                $supportActions = app(\App\Services\SupportAccess\SupportSensitiveActions::class)->linesFor($supportEntries);
+                $shownActions = array_slice($supportActions, 0, \App\Services\SupportAccess\SupportSensitiveActions::NOTICE_LINES);
+            @endphp
+            @if ($supportActions !== [])
+                {{-- What support did that touches access, in plain words (docs/operations/support-access.md#sensitive-actions). --}}
+                <p class="mt-2">{{ __('support.notice.actions_title') }}</p>
+                <ul class="mt-1 space-y-0.5 text-amber-100/90" data-support-notice-actions>
+                    @foreach ($shownActions as $line)
+                        <li>{{ $line }}</li>
+                    @endforeach
+                </ul>
+                @if (count($supportActions) > count($shownActions))
+                    <p class="text-xs text-amber-200/70 mt-1">{{ trans_choice('support.notice.more_actions', count($supportActions) - count($shownActions), ['count' => count($supportActions) - count($shownActions)]) }}</p>
+                @endif
+            @endif
             @if ($supportEntries->count() > 1)
                 <p class="text-xs text-amber-200/70 mt-1">{{ trans_choice('support.notice.more', $supportEntries->count() - 1, ['count' => $supportEntries->count() - 1, 'days' => \App\Services\SupportAccess\SupportNotices::DAYS]) }}</p>
             @endif

@@ -5,10 +5,12 @@ namespace Tests\Feature;
 use App\Http\Controllers\McpSupportActivityController;
 use App\Http\Middleware\EnforceSupportSession;
 use App\Http\Middleware\RecordSupportActivity;
+use App\Mail\SupportActionAlert;
 use App\Mail\UserWelcome;
 use App\Mcp\ToolRegistry;
 use App\Models\McpApiKey;
 use App\Models\NotFoundHit;
+use App\Models\Setting;
 use App\Models\SupportAudit;
 use App\Models\SupportSession;
 use App\Models\User;
@@ -21,13 +23,16 @@ use App\Services\SupportAccess\SupportNotices;
 use App\Services\SupportAccess\SupportPassIssuer;
 use App\Services\SupportAccess\SupportPassVerifier;
 use App\Services\SupportAccess\SupportSessions;
+use App\Support\SettingDefaults;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -940,6 +945,116 @@ class SupportAccessTest extends TestCase
             ->get(route('admin.custom-code.index'))->assertForbidden();
         $this->actingAs($user->fresh())->withSession([SupportSessions::SESSION_KEY => $development->id])
             ->get(route('admin.custom-code.index'))->assertOk();
+    }
+
+    public function test_only_a_development_session_grants_custom_code(): void
+    {
+        Mail::fake();
+        $client = User::factory()->create(['role' => 'admin', 'name' => 'Dueña', 'email' => 'duena@cliente.test']);
+        $this->enterAsSupport();
+
+        // Operación: no checkbox, and a forged field is refused on create and on edit.
+        $this->get(route('admin.users.create'))->assertOk()->assertDontSee('name="can_manage_custom_code"', false);
+        $this->get(route('admin.users.edit', $client))->assertOk()->assertDontSee('name="can_manage_custom_code"', false);
+        $this->post(route('admin.users.store'), ['name' => 'Laura', 'username' => 'laura', 'email' => 'laura@cliente.test', 'role' => 'admin', 'can_manage_custom_code' => '1'])
+            ->assertSessionHasErrors('can_manage_custom_code');
+        $this->assertFalse(User::query()->where('email', 'laura@cliente.test')->exists());
+        $this->put(route('admin.users.update', $client), ['name' => 'Dueña', 'email' => 'duena@cliente.test', 'role' => 'admin', 'can_manage_custom_code' => '1'])
+            ->assertSessionHasErrors('can_manage_custom_code');
+        $this->assertFalse((bool) $client->fresh()->can_manage_custom_code);
+        $this->put(route('admin.users.update', $client), ['name' => 'Dueña Pérez', 'email' => 'duena@cliente.test', 'role' => 'admin'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame('Dueña Pérez', $client->fresh()->name);
+        $this->post(route('admin.support.exit'));
+        auth()->guard('web')->logout();
+
+        // Desarrollo: the checkbox is there and the grant goes through.
+        $this->enter($this->pass(role: 'desarrollo'))->assertRedirect(route('admin.dashboard'));
+        $this->get(route('admin.users.edit', $client))->assertOk()->assertSee('name="can_manage_custom_code"', false);
+        $this->put(route('admin.users.update', $client), ['name' => 'Dueña Pérez', 'email' => 'duena@cliente.test', 'role' => 'admin', 'can_manage_custom_code' => '1'])
+            ->assertSessionHasNoErrors();
+        $this->assertTrue((bool) $client->fresh()->can_manage_custom_code);
+        // RUWEB_SUPPORT_ALERT_EMAIL empty: nothing is mailed, the action is still recorded.
+        Mail::assertNotSent(SupportActionAlert::class);
+        $this->assertSame([['action' => 'custom_code_granted', 'name' => 'Dueña Pérez', 'email' => 'duena@cliente.test']],
+            SupportAudit::query()->whereNotNull('actions')->sole()->actions);
+    }
+
+    private function seedSettings(): void
+    {
+        foreach (SettingDefaults::all() as $setting) {
+            Setting::updateOrCreate(['key' => $setting['key']], $setting);
+        }
+        Setting::clearCache();
+    }
+
+    public function test_sensitive_support_actions_reach_rugertek_and_read_in_the_client_notice(): void
+    {
+        $this->seedSettings();
+        Mail::fake();
+        Notification::fake();
+        config(['cms.support_access.alert_email' => 'seguridad@rugertek.com']);
+        $editor = User::factory()->create(['role' => 'editor', 'name' => 'Pedro', 'email' => 'pedro@cliente.test']);
+        $this->enterAsSupport();
+
+        $this->post(route('admin.users.store'), ['name' => 'Laura', 'username' => 'laura', 'email' => 'laura@cliente.test', 'role' => 'admin'])
+            ->assertSessionHasNoErrors();
+        $this->put(route('admin.users.update', $editor), ['name' => 'Pedro', 'email' => 'pedro@cliente.test', 'role' => 'admin'])
+            ->assertSessionHasNoErrors();
+        $this->post(route('admin.users.password-reset', $editor))->assertRedirect();
+        $this->put(route('admin.email.update'), ['settings' => ['mail_from_name' => 'Tienda Nueva', 'brevo_api_key' => 'xkeysib-secreto-123']])
+            ->assertSessionHasNoErrors();
+        // Saving without changing anything is not an action.
+        $this->put(route('admin.email.update'), ['settings' => ['mail_from_name' => 'Tienda Nueva']])->assertSessionHasNoErrors();
+        // Editing a name only is not one either.
+        $this->put(route('admin.users.update', $editor), ['name' => 'Pedro Gómez', 'email' => 'pedro@cliente.test', 'role' => 'admin'])
+            ->assertSessionHasNoErrors();
+
+        $expected = [
+            'Creó el usuario Laura (laura@cliente.test), con rol de administrador.',
+            'Le dio el rol de administrador a Pedro (pedro@cliente.test).',
+            'Le mandó a Pedro (pedro@cliente.test) un enlace para cambiar la contraseña.',
+            'Cambió la configuración de correo del sitio (nombre del remitente, clave de Brevo).',
+        ];
+        Mail::assertSent(SupportActionAlert::class, 4);
+        $alerts = Mail::sent(SupportActionAlert::class)->values();
+        foreach ($alerts as $i => $alert) {
+            $this->assertTrue($alert->hasTo('seguridad@rugertek.com'));
+            $html = $alert->render();
+            $this->assertStringContainsString(e($expected[$i]), $html);
+            $this->assertStringContainsString('ana@rugertek.com', $html);
+            $this->assertStringContainsString(e(self::REASON), $html);
+            $this->assertStringNotContainsString('xkeysib-secreto-123', $html);
+        }
+        $this->assertStringNotContainsString('xkeysib-secreto-123', (string) json_encode(SupportAudit::query()->pluck('actions')));
+
+        // The client reads it as a service record on the home notice: no action asked of them.
+        $this->post(route('admin.support.exit'));
+        $admin = User::factory()->create(['role' => 'admin']);
+        $response = $this->actingAs($admin)->get(route('admin.dashboard'))->assertOk()
+            ->assertSee('data-support-notice-actions', false)
+            ->assertSee('Lo que hizo soporte:');
+        foreach ($expected as $line) {
+            $response->assertSee($line);
+        }
+    }
+
+    public function test_the_email_settings_alert_leaves_with_the_settings_in_use_before_the_change(): void
+    {
+        $this->seedSettings();
+        config(['cms.support_access.alert_email' => 'seguridad@rugertek.com', 'mail.default' => 'array']);
+        $before = (string) Setting::get('mail_from_name');
+        $this->assertNotSame('Tienda Nueva', $before);
+        $seen = [];
+        Event::listen(MessageSending::class, function () use (&$seen): void {
+            $seen[] = (string) Setting::get('mail_from_name');
+        });
+        $this->enterAsSupport();
+
+        $this->put(route('admin.email.update'), ['settings' => ['mail_from_name' => 'Tienda Nueva']])->assertSessionHasNoErrors();
+
+        $this->assertSame([$before], $seen);
+        $this->assertSame('Tienda Nueva', Setting::get('mail_from_name'));
     }
 
     public function test_support_creates_a_user_by_invitation_and_never_knows_the_password(): void
