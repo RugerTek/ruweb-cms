@@ -76,10 +76,11 @@ Route::post('/not-found/forget', [McpRedirectController::class, 'forgetNotFound'
 
 // Admin > Connectors (connectors_* tools): always registered, administrator only; unknown keys answer 404.
 Route::get('/connectors', [McpConnectorController::class, 'index']);
-// The Odoo card's actions (odoo_* tools): «Probar conexión», «Sincronizar», «Reintentar».
+// The Odoo card's actions (odoo_* tools): «Probar conexión», «Sincronizar», «Reintentar», «Volver a emparejar».
 Route::post('/connectors/odoo/test', [McpConnectorController::class, 'odooTest']);
 Route::post('/connectors/odoo/sync', [McpConnectorController::class, 'odooSync']);
 Route::post('/connectors/odoo/retry', [McpConnectorController::class, 'odooRetry']);
+Route::post('/connectors/odoo/rematch', [McpConnectorController::class, 'odooRematch']);
 Route::prefix('/connectors/{connector}')->where(['connector' => '[a-z0-9_]+'])->group(function () {
     Route::get('/', [McpConnectorController::class, 'show']);
     Route::get('/preview', [McpConnectorController::class, 'preview']);

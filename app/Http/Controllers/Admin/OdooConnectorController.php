@@ -83,15 +83,31 @@ class OdooConnectorController extends Controller
             'shopCatalog' => app(ShopModule::class)->catalog(),
             'shopCheckout' => app(ShopModule::class)->checkout(),
             'odooStatus' => app(OdooStatus::class)->summary(),
+            'rematch' => [
+                'paired' => $this->connection->hasOdooIds(),
+                'counts' => $this->connection->rematchCounts(),
+                'last' => $this->connection->lastRematch(),
+            ],
         ]);
     }
 
-    /** Connection form: URL, database, login, transport, key expiry date and, when typed, a new API key. */
+    /**
+     * Connection form: URL, database, login, transport, key expiry date and, when typed, a new API key. Another Odoo
+     * database with paired records needs the `rematch` choice: `rematch` (forget the previous Odoo's ids and pair
+     * again) or `keep` (a copy of the same database, or a new address of the same Odoo).
+     */
     public function updateConnection(Request $request): RedirectResponse
     {
         $revision = $request->filled('expected_revision') ? (string) $request->input('expected_revision') : null;
+        $rematch = match ($request->input('rematch')) {
+            'rematch' => true,
+            'keep' => false,
+            default => null,
+        };
+        $input = $request->only(OdooConnectionOperations::CONNECTION_SETTINGS);
         try {
-            $this->connection->saveConnection($request->user(), $request->only(OdooConnectionOperations::CONNECTION_SETTINGS), (string) $request->input('api_key', ''), $revision);
+            $rematched = $rematch === true && $this->connection->changesDatabase($input) && $this->connection->hasOdooIds();
+            $this->connection->saveConnection($request->user(), $input, (string) $request->input('api_key', ''), $revision, $rematch);
             if ($request->boolean('forget_api_key') && trim((string) $request->input('api_key', '')) === '') {
                 $this->connection->forgetApiKey($request->user());
             }
@@ -105,7 +121,7 @@ class OdooConnectorController extends Controller
             return $this->testAndRedirect($request);
         }
 
-        return $this->detail()->with('success', __('odoo.connection_saved'));
+        return $this->detail()->with('success', __($rematched ? 'odoo.rematch_done_connection' : 'odoo.connection_saved'));
     }
 
     /** "Test connection" with the saved connection. */
@@ -182,6 +198,18 @@ class OdooConnectorController extends Controller
         $count = $this->connection->retryFailed($request->user());
 
         return $this->detail('odoo-state')->with('success', trans_choice('odoo.retry_queued', $count, ['count' => $count]));
+    }
+
+    /** «Volver a emparejar» (confirmed in the browser): forget the previous Odoo's ids and read the catalog again. */
+    public function rematch(Request $request): RedirectResponse
+    {
+        try {
+            $this->connection->rematch($request->user());
+        } catch (ValidationException $exception) {
+            return $this->detail('odoo-state')->withErrors($exception->errors());
+        }
+
+        return $this->detail('odoo-state')->with('success', __('odoo.rematch_done'));
     }
 
     /**

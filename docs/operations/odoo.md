@@ -199,6 +199,42 @@ On the order (**Admin > Orders > order**, administrators and editors see it):
 The connector detail shows pending and failed sends with **Reintentar los que fallaron** (every failed order and lead
 back to the queue; the same as `odoo:send-outbox --retry-failed`).
 
+## Moving to another Odoo: «Volver a emparejar»
+
+The site pairs its records with Odoo ids: products and variants (`product.template` / `product.product` in
+`odoo_links`), customers (`res.partner` by email) and the orders and leads already sent (the Odoo record in
+`odoo_outbox`). Those ids only mean something in the database they came from. When the site moves to **another Odoo
+database** (another company, a new database, a migration that renumbered records), they must be forgotten; when it is
+the **same database** under a new address, or a copy of it (staging and production share ids), they must stay.
+
+- **Saving another address or database** in «Conexión» while records are paired asks which one it is (the form shows
+  the choice; without it nothing is saved): «Es otro Odoo: volver a emparejar» or «Es el mismo Odoo: conservar los
+  vínculos». A first connection, or a new user, key or transport, never asks.
+- **«Volver a emparejar»** (section «Estado» of the detail, confirmed in a dialog that lists what is forgotten) does the
+  same at any time, for example after choosing «conservar» by mistake.
+
+What it does (`OdooConnectionOperations::rematch()`, one transaction, holding the catalog run's lock so a run in
+progress cannot write old ids back; refused with «Se está sincronizando el catálogo» while one runs):
+
+| Record | What happens |
+|---|---|
+| Product, variant and customer links | Deleted. The next runs pair products again by **internal reference** (`default_code` = `sku`, never by name) and customers by email, as on a first import |
+| Orders and leads already sent | Their outbox row is deleted: the order or the submission stays on the site, it is not sent again, and the order no longer offers «Abrir en Odoo» (it would open another record in the new Odoo) |
+| Orders and leads waiting or failed | Kept in the queue without their old Odoo id; when sent they are looked up by number in the new Odoo first |
+| Catalog | «Sincronizar todo»: every cursor back to the start, then the reconciliation |
+| Site products, orders, forms | **Never deleted**. Nothing is written in Odoo |
+
+After it, products paired again by reference are treated as **paired by SKU**: they only receive price and stock (with
+«Odoo manda», everything), so texts and images stay as the site has them. A linked product **without an internal
+reference** cannot pair again: the new database brings it as a new draft. The dialog and the detail say how many there
+are before confirming. Odoo ids in the feature settings (price list, warehouse, shipping product, teams, filter
+category or tag) are not changed: test the connection and pick them again in «Funciones» (an id the new Odoo does not
+list shows as «#id (no encontrado en Odoo)»).
+
+Each rematch is recorded as the connector's activity (the `rematch` row of `odoo_sync_cursors`: date, who, reason
+`manual` or `connection_changed`, and the counts), shown in «Estado» as «Última vez» and in MCP as
+`odoo_status.rematch.last`, and logged without secrets.
+
 ## Warnings in the panel
 
 The card of the Connectors grid and the detail show, without depending on email
@@ -228,12 +264,15 @@ when it is resolved).
 in, or null), `features` (`enabled`, `available`,
 `missing_modules` per feature), `catalog` (`status`, `last_run_at`, `last_success_at`, `requested`, `progress`,
 `counts`, `errors` as texts, `consecutive_failures`, `failing`), `queue` (`pending`, `failed`), `api_key_saved`,
-`api_key_expires_on`, `api_key_days_left`, `api_key_warning` and `api_key_location`. It is read-only and never asks
+`api_key_expires_on`, `api_key_days_left`, `api_key_warning`, `api_key_location` and `rematch` (`links`: paired
+records, `last`: the last «Volver a emparejar» with `at`, `reason`, `by` and `counts`, or null). It is read-only and never asks
 Odoo anything. `connectors_update` can change the features and their settings (validated by `rules()`) and the
-connection (through `OdooConnectionOperations::saveConnection()`, like the panel), never the API key. The card's
-actions are the tools `odoo_test` («Probar conexión»), `odoo_sync {full?}` («Sincronizar ahora» / «Sincronizar todo»)
-and `odoo_retry {order_id?}` («Reintentar» one order or every failed sending; on an order still waiting for a later
-attempt, «Reintentar ahora»), with the same operations as the panel. The `odoo_credentials` requirement says whether
+connection (through `OdooConnectionOperations::saveConnection()`, like the panel), never the API key. Another address or
+database there keeps the links to the previous Odoo (it may be a copy) and answers the warning `odoo_links_kept`. The card's
+actions are the tools `odoo_test` («Probar conexión»), `odoo_sync {full?}` («Sincronizar ahora» / «Sincronizar todo»),
+`odoo_retry {order_id?}` («Reintentar» one order or every failed sending; on an order still waiting for a later
+attempt, «Reintentar ahora») and `odoo_rematch {confirm: true}` («Volver a emparejar», answers `forgotten`), with the
+same operations as the panel. The `odoo_credentials` requirement says whether
 the connection is missing, saved but not tested, working, or saved with a failed last test.
 **Saving the API key exists only in the panel.**
 

@@ -14,4 +14,5 @@ Route::prefix('connectors/odoo')->name('connectors.odoo.')->group(function () {
     Route::put('features', [OdooConnectorController::class, 'updateFeatures'])->name('features');
     Route::post('sync', [OdooConnectorController::class, 'sync'])->middleware('throttle:6,1')->name('sync');
     Route::post('retry', [OdooConnectorController::class, 'retry'])->middleware('throttle:6,1')->name('retry');
+    Route::post('rematch', [OdooConnectorController::class, 'rematch'])->middleware('throttle:6,1')->name('rematch');
 });

@@ -16,17 +16,24 @@ use App\Connectors\Odoo\OdooTransport;
 use App\Connectors\Odoo\Transport\OdooHttpTransport;
 use App\Models\Connector;
 use App\Models\Locale;
+use App\Models\OdooLink;
+use App\Models\OdooOutboxEntry;
 use App\Models\OdooSyncCursor;
 use App\Models\Order;
+use App\Models\Product;
 use App\Models\User;
 use App\Services\Connectors\ConnectorOperations;
 use App\Services\Odoo\Catalog\OdooCatalogSync;
+use App\Services\Odoo\Catalog\OdooProductMapper;
 use App\Services\Odoo\Outbox\OdooOutbox;
+use App\Services\Odoo\Outbox\OdooPartnerResolver;
 use App\Support\SiteUrl;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use SensitiveParameter;
 
@@ -35,7 +42,8 @@ use SensitiveParameter;
  * §7 and §9): the connection (URL, database, login, transport and the API key, a secret encrypted in
  * Connector::$secrets and bound to SiteUrl::origin(); never returned, shown, sent to MCP or logged), "Test connection"
  * (stores the OdooCapabilities found in the `connection` row of `odoo_sync_cursors`, without secrets), "Sync now" /
- * "Sync everything" requests for the catalog runs and "Retry failed" / "Retry" (one order) for the outbox. Administrators
+ * "Sync everything" requests for the catalog runs, "Retry failed" / "Retry" (one order) for the outbox and «Volver a
+ * emparejar» (rematch(): forget the ids of a previous Odoo database and pair again by internal reference). Administrators
  * only (`manage-connectors`). Ordinary settings (features and their options) go through
  * ConnectorOperations::updateSettings(). The panel and MCP (`connectors_update`, `odoo_*`) both use these operations.
  */
@@ -46,6 +54,11 @@ final class OdooConnectionOperations
 
     /** Odoo API keys are 40 hex characters; this only rejects what clearly is not one (spaces, a URL, a script). */
     public const API_KEY_PATTERN = '/^[\x21-\x7E]{16,255}$/';
+
+    /** Reasons of a «Volver a emparejar»: the button (or MCP `odoo_rematch`), or saving another Odoo database. */
+    public const REMATCH_MANUAL = 'manual';
+
+    public const REMATCH_CONNECTION_CHANGED = 'connection_changed';
 
     /** Days before `api_key_expires_on` the panel starts warning. */
     public const EXPIRY_WARNING_DAYS = 14;
@@ -77,26 +90,133 @@ final class OdooConnectionOperations
      * Save the connection settings and, when typed, a new API key (an empty key keeps the saved one). The URL is
      * reduced to its origin (`https://acme.odoo.com/odoo/sales` → `https://acme.odoo.com`).
      *
+     * Pointing at another Odoo database (changesDatabase()) while records are paired with Odoo ids needs $rematch:
+     * true forgets those ids and pairs again (as rematch(), recorded as `connection_changed`), false keeps them (a copy
+     * of the same database, or the same Odoo under a new address).
+     *
      * @param  array<string, mixed>  $input  url, database, login, transport, api_key_expires_on
      *
      * @throws AuthorizationException when the actor is not an administrator
-     * @throws ValidationException on an invalid setting, a URL that is not https or a malformed API key
+     * @throws ValidationException on an invalid setting, a URL that is not https or a malformed API key; (`rematch`)
+     *                             for another database with paired records and no $rematch, or while a catalog run goes
      */
-    public function saveConnection(User $actor, array $input, #[SensitiveParameter] string $apiKey = '', ?string $expectedRevision = null): Connector
+    public function saveConnection(User $actor, array $input, #[SensitiveParameter] string $apiKey = '', ?string $expectedRevision = null, ?bool $rematch = null): Connector
     {
         $this->authorize($actor);
-        $settings = [];
-        foreach (self::CONNECTION_SETTINGS as $name) {
-            $settings[$name] = trim((string) ($input[$name] ?? ''));
-        }
-        $settings['url'] = $this->normalizeUrl($settings['url']);
-        $settings['transport'] = $settings['transport'] === '' ? OdooTransport::Auto->value : $settings['transport'];
+        $settings = $this->connectionInput($input);
         $apiKey = trim($apiKey);
         if ($apiKey !== '' && preg_match(self::API_KEY_PATTERN, $apiKey) !== 1) {
             throw ValidationException::withMessages(['api_key' => __('odoo.error_api_key_format')]);
         }
+        // Another Odoo database while records are paired with the current one: the ids may mean other records there
+        // (rematch) or the same ones (a copy, a new address of the same Odoo: keep). Only a person can tell.
+        $otherDatabase = $this->changesDatabase($settings) && $this->hasOdooIds();
+        if ($otherDatabase && $rematch === null) {
+            throw ValidationException::withMessages(['rematch' => __('odoo.rematch_choose')]);
+        }
+        if ($otherDatabase && $rematch) {
+            return $this->withCatalogLock(fn () => $this->storeConnection($actor, $settings, $apiKey, $expectedRevision, rematch: true));
+        }
 
-        return DB::transaction(function () use ($actor, $settings, $apiKey, $expectedRevision) {
+        return $this->storeConnection($actor, $settings, $apiKey, $expectedRevision, rematch: false);
+    }
+
+    /**
+     * Whether saving $input would point the connector at another Odoo database (another address or database name)
+     * than the one saved. A first connection (nothing saved yet) is not a change.
+     *
+     * @param  array<string, mixed>  $input  url, database (as typed: the URL is reduced to its origin first)
+     *
+     * @throws ValidationException (`url`) on an invalid address
+     */
+    public function changesDatabase(array $input): bool
+    {
+        $before = $this->registry->settings(OdooConnector::KEY);
+        if (trim((string) ($before['url'] ?? '')) === '') {
+            return false;
+        }
+        $after = $this->connectionInput($input);
+
+        return $after['url'] !== (string) ($before['url'] ?? '') || $after['database'] !== (string) ($before['database'] ?? '');
+    }
+
+    /**
+     * «Volver a emparejar»: the site moved to another Odoo database, so every id of the previous one is forgotten
+     * (forgetOdooIds()) and the whole catalog is read again: products pair again by internal reference
+     * (OdooProductMapper), customers by email and orders by their number (OdooPartnerResolver, OdooOrderSender). No
+     * product, order or contact form of the site is deleted, and nothing is written in Odoo. Refused while a catalog
+     * run is going (it would write ids of the previous Odoo back). Recorded as the connector's last rematch.
+     *
+     * @param  string  $reason  `manual` (the button, MCP `odoo_rematch`) or `connection_changed` (saving another database)
+     * @return array{products: int, customers: int, orders: int, leads: int, without_reference: int} what was forgotten
+     *
+     * @throws AuthorizationException when the actor is not an administrator
+     * @throws ValidationException (`rematch`) while a catalog run is going
+     */
+    public function rematch(User $actor, string $reason = self::REMATCH_MANUAL): array
+    {
+        $this->authorize($actor);
+
+        return $this->withCatalogLock(fn () => DB::transaction(fn () => $this->forgetOdooIds($actor, $reason)));
+    }
+
+    /**
+     * What «Volver a emparejar» would forget: paired products, customers, orders and contact forms sent to Odoo, and the
+     * paired products without an internal reference (they cannot pair again: the next run brings them as new drafts).
+     *
+     * @return array{products: int, customers: int, orders: int, leads: int, without_reference: int}
+     */
+    public function rematchCounts(): array
+    {
+        $products = OdooLink::query()->where('odoo_model', OdooProductMapper::TEMPLATE)->where('local_type', OdooLink::LOCAL_PRODUCT)->whereNotNull('local_id')->select('local_id');
+        $sent = fn (string $kind): int => OdooOutboxEntry::query()->where('kind', $kind)->where(fn ($query) => $query->whereNotNull('odoo_id')->orWhere('status', OdooOutboxEntry::STATUS_SENT))->count();
+        $hasReference = fn ($query) => $query->whereNotNull('sku')->where('sku', '!=', '');
+
+        return [
+            'products' => OdooLink::query()->where('odoo_model', OdooProductMapper::TEMPLATE)->count(),
+            'customers' => OdooLink::query()->where('odoo_model', OdooPartnerResolver::MODEL)->count(),
+            'orders' => $sent(OdooOutboxEntry::KIND_ORDER),
+            'leads' => $sent(OdooOutboxEntry::KIND_LEAD),
+            'without_reference' => Product::query()->whereIn('id', $products)
+                ->where(fn ($query) => $query->whereNull('sku')->orWhere('sku', ''))
+                ->whereDoesntHave('variants', $hasReference)->count(),
+        ];
+    }
+
+    /** Whether any record of the site is paired with an Odoo id (a link, or an order or lead sent to Odoo). */
+    public function hasOdooIds(): bool
+    {
+        return OdooLink::query()->exists()
+            || OdooOutboxEntry::query()->where(fn ($query) => $query->whereNotNull('odoo_id')->orWhere('status', OdooOutboxEntry::STATUS_SENT))->exists();
+    }
+
+    /**
+     * The last «Volver a emparejar» (the connector's activity), or null when there was none.
+     *
+     * @return array{at: string|null, reason: string, by: string|null, counts: array<string, int>}|null
+     */
+    public function lastRematch(): ?array
+    {
+        $row = OdooSyncCursor::query()->where('stream', OdooSyncCursor::STREAM_REMATCH)->first();
+        if ($row === null) {
+            return null;
+        }
+        $state = (array) ($row->state_json ?? []);
+
+        return [
+            'at' => $row->last_finished_at?->toIso8601String(),
+            'reason' => (string) ($state['reason'] ?? self::REMATCH_MANUAL),
+            'by' => isset($state['by']) ? (string) $state['by'] : null,
+            'counts' => array_map('intval', (array) ($row->last_counts ?? [])),
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $settings  connectionInput()
+     */
+    private function storeConnection(User $actor, array $settings, #[SensitiveParameter] string $apiKey, ?string $expectedRevision, bool $rematch): Connector
+    {
+        return DB::transaction(function () use ($actor, $settings, $apiKey, $expectedRevision, $rematch) {
             $before = $this->registry->settings(OdooConnector::KEY);
             $connector = $this->operations->updateSettings($actor, OdooConnector::KEY, $settings, $expectedRevision);
             $changed = array_intersect_key($before, array_flip(['url', 'database', 'login', 'transport'])) !== array_intersect_key($connector->settings_json ?? [], array_flip(['url', 'database', 'login', 'transport']));
@@ -110,9 +230,86 @@ final class OdooConnectionOperations
             if ($changed) {
                 $this->forgetTest(keepChoices: $sameDatabase);
             }
+            if ($rematch && ! $sameDatabase) {
+                $this->forgetOdooIds($actor, self::REMATCH_CONNECTION_CHANGED);
+            }
 
             return $connector;
         });
+    }
+
+    /**
+     * The connection settings as saved: trimmed, the URL reduced to its origin, `auto` transport by default.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, string>
+     *
+     * @throws ValidationException (`url`) on an invalid address
+     */
+    private function connectionInput(array $input): array
+    {
+        $settings = [];
+        foreach (self::CONNECTION_SETTINGS as $name) {
+            $settings[$name] = trim((string) ($input[$name] ?? ''));
+        }
+        $settings['url'] = $this->normalizeUrl($settings['url']);
+        $settings['transport'] = $settings['transport'] === '' ? OdooTransport::Auto->value : $settings['transport'];
+
+        return $settings;
+    }
+
+    /**
+     * Forgets every id of the current Odoo (inside the caller's transaction): every OdooLink (products, variants,
+     * customers), the outbox rows already sent (the order or lead stays on the site; its record lives in the previous
+     * Odoo, and «Abrir en Odoo» would open another record in the new one) and the Odoo id of the rows still waiting
+     * or failed (sent again, they are looked up by number in the new Odoo first). Then «Sincronizar todo». Records it.
+     *
+     * @return array{products: int, customers: int, orders: int, leads: int, without_reference: int}
+     */
+    private function forgetOdooIds(User $actor, string $reason): array
+    {
+        $counts = $this->rematchCounts();
+        OdooLink::query()->delete();
+        OdooOutboxEntry::query()->where('status', OdooOutboxEntry::STATUS_SENT)->delete();
+        OdooOutboxEntry::query()->whereNotNull('odoo_id')->update(['odoo_model' => null, 'odoo_id' => null, 'odoo_name' => null, 'warning' => null]);
+        // Resolved here: building the sync builds the OdooClient (no call to Odoo is made).
+        app(OdooCatalogSync::class)->requestFull();
+
+        OdooSyncCursor::query()->updateOrCreate(['stream' => OdooSyncCursor::STREAM_REMATCH], [
+            'last_started_at' => now(),
+            'last_finished_at' => now(),
+            'last_success_at' => now(),
+            'last_status' => OdooSyncCursor::STATUS_OK,
+            'last_counts' => $counts,
+            'state_json' => ['reason' => $reason, 'by' => $actor->name, 'user_id' => $actor->id],
+        ]);
+        Log::info('Odoo connector: ids of the previous Odoo forgotten («Volver a emparejar»).', $counts + ['reason' => $reason, 'user_id' => $actor->id]);
+
+        return $counts;
+    }
+
+    /**
+     * Runs $callback holding the catalog run's lock (OdooCatalogSync::LOCK, as `odoo:sync-catalog`), so a run going on
+     * cannot write links of the previous Odoo back after they were forgotten.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $callback
+     * @return T
+     *
+     * @throws ValidationException (`rematch`) while a catalog run holds the lock
+     */
+    private function withCatalogLock(\Closure $callback): mixed
+    {
+        $lock = Cache::lock(OdooCatalogSync::LOCK, 60);
+        if (! $lock->get()) {
+            throw ValidationException::withMessages(['rematch' => __('odoo.rematch_busy')]);
+        }
+        try {
+            return $callback();
+        } finally {
+            $lock->release();
+        }
     }
 
     /**

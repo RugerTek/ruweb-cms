@@ -327,6 +327,7 @@ class McpServerController extends Controller
         $handlers['odoo_test'] = fn ($req, $args) => $this->connectors->odooTest($this->synth($req));
         $handlers['odoo_sync'] = fn ($req, $args) => $this->connectors->odooSync($this->synth($req, $args));
         $handlers['odoo_retry'] = fn ($req, $args) => $this->connectors->odooRetry($this->synth($req, $args));
+        $handlers['odoo_rematch'] = fn ($req, $args) => $this->connectors->odooRematch($this->synth($req, $args));
 
         foreach (['versions', 'version', 'diff', 'reviews'] as $action) {
             $handlers['content_'.$action] = fn ($req, $args) => $this->content->editorialRead($this->synth($req, $args), $args['type'], $args['id'], $action);
