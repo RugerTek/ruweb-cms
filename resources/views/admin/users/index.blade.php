@@ -64,6 +64,9 @@
                             @if($user->username)
                                 <p class="text-xs text-gray-500 mt-0.5">{{ $user->username }}</p>
                             @endif
+                            @if($user->created_by_support_operator)
+                                <p class="text-xs text-amber-400/80 mt-0.5" data-created-by-support>{{ __('support.users.created_by', ['email' => $user->created_by_support_operator]) }}</p>
+                            @endif
                         </td>
                         <td class="px-4 py-3 hidden sm:table-cell">
                             <span class="text-sm text-gray-400">{{ $user->email }}</span>

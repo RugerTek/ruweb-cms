@@ -29,23 +29,34 @@
                                     <strong>{{ __('admin.email') }}:</strong>
                                     <span style="font-family:monospace;">{{ $user->email }}</span>
                                 </p>
-                                <p style="margin:0;font-size:13px;color:#444;">
-                                    <strong>{{ __('admin.password') }}:</strong>
-                                    <span style="font-family:monospace;">{{ $plainPassword }}</span>
-                                </p>
+                                @if ($setPasswordUrl ?? null)
+                                    {{-- Created during RügerTek support: nobody knows a password yet (docs/operations/support-access.md#users). --}}
+                                    <p style="margin:0;font-size:13px;color:#444;line-height:1.6;">
+                                        {{ __('support.users.welcome_set_password', ['minutes' => config('auth.passwords.users.expire', 60)]) }}
+                                    </p>
+                                @else
+                                    <p style="margin:0;font-size:13px;color:#444;">
+                                        <strong>{{ __('admin.password') }}:</strong>
+                                        <span style="font-family:monospace;">{{ $plainPassword }}</span>
+                                    </p>
+                                @endif
                             </div>
                         </td>
                     </tr>
                     <tr>
                         <td style="padding:8px 32px 24px 32px;">
                             <p style="margin:0 0 20px 0;font-size:13px;color:#6b7280;line-height:1.6;">
-                                {{ __('admin.welcome_email_security') }}
+                                @if ($setPasswordUrl ?? null)
+                                    {{ __('support.users.welcome_expired_link', ['url' => $forgotPasswordUrl]) }}
+                                @else
+                                    {{ __('admin.welcome_email_security') }}
+                                @endif
                             </p>
                             <table cellpadding="0" cellspacing="0">
                                 <tr>
                                     <td style="background:#059669;border-radius:6px;">
-                                        <a href="{{ $loginUrl }}" style="display:inline-block;padding:10px 20px;color:#ffffff;font-size:14px;font-weight:500;text-decoration:none;">
-                                            {{ __('admin.welcome_email_cta') }}
+                                        <a href="{{ ($setPasswordUrl ?? null) ?: $loginUrl }}" style="display:inline-block;padding:10px 20px;color:#ffffff;font-size:14px;font-weight:500;text-decoration:none;">
+                                            {{ ($setPasswordUrl ?? null) ? __('support.users.welcome_set_password_cta') : __('admin.welcome_email_cta') }}
                                         </a>
                                     </td>
                                 </tr>

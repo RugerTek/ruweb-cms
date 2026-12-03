@@ -61,6 +61,7 @@ Repo-wide rules and the task → skill table live in [../AGENTS.md](../AGENTS.md
 | [operations/ruweb-connect.md](operations/ruweb-connect.md) | RugerTek Connect, the broker behind Connect with Facebook: site variables and the v1 HTTP contract |
 | [operations/email.md](operations/email.md) | Outgoing email: Brevo or any SMTP server from Admin > Email, test email and last error, nothing depends on email going out |
 | [operations/agent-access.md](operations/agent-access.md) | First MCP connection, client compatibility, key rotation and lost-access recovery |
+| [operations/support-access.md](operations/support-access.md) | RügerTek support access: signed console pass (Ed25519), support accounts and sessions, what is recorded, Actividad de soporte, key rotation, local testing |
 | [operations/deploy-cpanel.md](operations/deploy-cpanel.md) | cPanel deployment |
 | [operations/deploy-droplet.md](operations/deploy-droplet.md) | Single-server deployment |
 | [operations/git.md](operations/git.md) | Starting a project from the starter, git hooks |

@@ -58,6 +58,15 @@ class SnapshotService
         'carts',
         'cart_items',
         'payment_events',
+        // RügerTek support access (docs/operations/support-access.md#what-is-recorded): the record belongs to the site
+        // it happened on. It never travels and a restore never rewrites it, so nobody (a support session included)
+        // can erase or forge the client's support record, or the switch, by restoring an archive. Restoring `users`
+        // only drops the user ids those rows point at (see restoreDatabase()).
+        'support_sessions',
+        'support_audit',
+        'support_pass_jtis',
+        'support_access_changes',
+        'support_notice_dismissals',
     ];
 
     protected const TABLE_PRIORITY = [
@@ -412,6 +421,26 @@ class SnapshotService
                     if (Schema::hasTable($credentials)) {
                         DB::table($credentials)->delete();
                     }
+                }
+                // The support record stays (it never travels), but its user ids would point at whoever the archive
+                // gives those ids: do what the foreign keys do when a user is deleted, which checks being off skips.
+                // The rows keep the operator's and the administrator's names, so the record reads the same.
+                // Emptying `sessions` above signs every operator out, and a row without its user id can never be found
+                // or closed again: close the open support sessions now, or the record would read «En curso» until expiry.
+                if (Schema::hasTable('support_sessions')) {
+                    $now = now();
+                    DB::table('support_sessions')->whereNull('ended_at')->where('expires_at', '<=', $now)
+                        ->update(['ended_at' => DB::raw('expires_at'), 'end_reason' => 'expired']);
+                    DB::table('support_sessions')->whereNull('ended_at')
+                        ->update(['ended_at' => $now, 'end_reason' => 'restored']);
+                }
+                foreach (['support_sessions', 'support_access_changes'] as $supportTable) {
+                    if (Schema::hasTable($supportTable)) {
+                        DB::table($supportTable)->whereNotNull('user_id')->update(['user_id' => null]);
+                    }
+                }
+                if (Schema::hasTable('support_notice_dismissals')) {
+                    DB::table('support_notice_dismissals')->delete();
                 }
             }
             // Local carts point at destination product ids and local payment events at destination payment ids.

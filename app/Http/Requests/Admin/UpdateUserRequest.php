@@ -27,7 +27,7 @@ class UpdateUserRequest extends FormRequest
     {
         $user = $this->route('user');
 
-        return [
+        $rules = [
             'name' => ['required', 'string', 'max:255'],
             'username' => ['sometimes', ...Username::rules($user?->id)],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user?->id)],
@@ -35,5 +35,19 @@ class UpdateUserRequest extends FormRequest
             'role' => ['required', 'string', 'in:'.implode(',', config('cms.roles', []))],
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
         ];
+        if ($this->user()?->isSupport()) {
+            // A RügerTek support account cannot set a password it would know, nor move the email that receives the
+            // password reset links; it can send that link to the current email (docs/operations/support-access.md#users).
+            $current = (string) $user?->email;
+            $rules['email'][] = function (string $attribute, mixed $value, \Closure $fail) use ($current): void {
+                if (mb_strtolower(trim((string) $value)) !== mb_strtolower($current)) {
+                    $fail(__('support.users.email_locked'));
+                }
+            };
+            $rules['password'] = ['prohibited'];
+            $rules['password_confirmation'] = ['prohibited'];
+        }
+
+        return $rules;
     }
 }

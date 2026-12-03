@@ -15,7 +15,9 @@ class UserWelcome extends Mailable
 
     public function __construct(
         public User $user,
-        #[\SensitiveParameter] public string $plainPassword,
+        #[\SensitiveParameter] public ?string $plainPassword,
+        // Instead of a password: the link to choose one (a user created during RügerTek support, docs/operations/support-access.md#users).
+        #[\SensitiveParameter] public ?string $setPasswordUrl = null,
     ) {}
 
     public function envelope(): Envelope
@@ -32,6 +34,8 @@ class UserWelcome extends Mailable
             with: [
                 'user' => $this->user,
                 'plainPassword' => $this->plainPassword,
+                'setPasswordUrl' => $this->setPasswordUrl,
+                'forgotPasswordUrl' => route('admin.password.request'),
                 'loginUrl' => route('admin.login'),
                 'appName' => config('app.name'),
             ],

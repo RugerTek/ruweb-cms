@@ -167,6 +167,36 @@ return [
         'country' => 'PY',
     ],
 
+    // «Acceso de soporte RügerTek» (docs/operations/support-access.md): operators enter the admin with a pass signed
+    // ES256 (ECDSA P-256) by the RuWeb Cloud console through Azure Key Vault, always with a reason. The site keeps only
+    // the console's PUBLIC key(s); without them the feature is off and /_ruweb/support/enter answers 404. Each site can
+    // also turn it off from Admin > Actividad de soporte (client administrators only; SupportAccessSwitch).
+    'support_access' => [
+        // P-256 public keys: a JWK ({"kty":"EC","crv":"P-256","x":…,"y":…}, as Key Vault exports it) or a PEM
+        // SubjectPublicKeyInfo (armored or its base64 body), comma separated; the first two are used (current + next,
+        // for rotation). Quote the value in .env when it holds a JWK.
+        'public_keys' => env('RUWEB_SUPPORT_PUBLIC_KEYS'),
+        // `iss` the passes must carry.
+        'issuer' => env('RUWEB_SUPPORT_ISSUER', 'ruweb-cloud'),
+        // Operators are identified by an email of exactly this domain.
+        'operator_domain' => env('RUWEB_SUPPORT_OPERATOR_DOMAIN', 'rugertek.com'),
+        // Development P-256 signing key (PKCS#8 PEM body) for `support:issue-pass`; honoured only with APP_ENV=local
+        // or testing. Set in production, it turns support access off (and logs a critical line) until removed.
+        'dev_private_key' => env('RUWEB_SUPPORT_DEV_PRIVATE_KEY'),
+        // Whether the client's administrators may turn support access off (Admin > Actividad de soporte). True on
+        // self-hosted sites; false on sites RügerTek hosts and manages, where RügerTek cuts access by removing the key.
+        'client_can_disable' => (bool) env('RUWEB_SUPPORT_CLIENT_CAN_DISABLE', true),
+        // Days support sessions and their activity are kept (`support:prune`, daily).
+        'retention_days' => (int) env('RUWEB_SUPPORT_RETENTION_DAYS', 365),
+        // Pass lifetime cap (exp - iat): the pass expires in seconds. Tolerated clock difference with the console on
+        // iat and exp, in seconds (both servers are NTP-synced; a pass is never accepted more than 60 s after iat).
+        'max_pass_lifetime' => 30,
+        'clock_skew' => 30,
+        // Support session length when the pass does not say, and the cap, in seconds.
+        'default_session_ttl' => 7200,
+        'max_session_ttl' => 14400,
+    ],
+
     // Where feed connectors read items from: key => class implementing App\Contracts\Catalog\CatalogSource.
     'catalog_sources' => [
         'products' => ShopProductSource::class,
