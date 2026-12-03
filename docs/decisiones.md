@@ -9,6 +9,18 @@ Qué se decidió, por qué y quién lo decidió para el motor de las webs. Lo m�
 
 ---
 
+## 3-dic-2026
+
+### Lo delicado que hace soporte se ve en el aviso del cliente y le llega por correo a RügerTek
+- **Qué:**
+  - Crear un usuario, darle rol de administrador o el permiso de código a medida, cambiar la configuración de correo y mandar un enlace para cambiar la contraseña quedan anotados en palabras.
+  - El cliente los ve en el aviso que ya le aparece al entrar («Lo que hizo soporte: Creó el usuario Laura»), sin tener que hacer nada.
+  - A RügerTek le llega un correo por cada una (`RUWEB_SUPPORT_ALERT_EMAIL`). El cambio de correo se avisa antes de guardarse.
+  - Solo una sesión de Desarrollo puede dar el permiso de código a medida.
+- **Por qué:** soporte puede quedarse con una cuenta cuya contraseña conoce: crea un administrador con un correo propio, o apunta el correo del sitio a un servidor suyo y manda un enlace. No se lo bloqueamos, porque RügerTek mantiene el control de las webs, pero el control lo llevamos nosotros. El cliente no es técnico y no queremos asustarlo con alertas ni darle trabajo: para él es un parte de servicio.
+- **Decidió:** Fabri, sobre la pregunta de Rubén en la revisión final.
+- **Dónde:** este PR (`SupportSensitiveActions`, `SupportActionAlert`, `docs/operations/support-access.md#sensitive-actions`).
+
 ## 2-dic-2026
 
 ### Restaurar una copia en modo soporte es solo para Gerencia
