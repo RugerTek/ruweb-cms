@@ -12,6 +12,7 @@
  */
 
 use App\Http\Controllers\Admin\OrderController;
+use App\Http\Controllers\Admin\OrderLinkController;
 use App\Http\Controllers\Admin\PaymentController;
 use App\Http\Controllers\Admin\ShippingZoneController;
 use App\Http\Controllers\Admin\ShopPaymentsController;
@@ -23,6 +24,9 @@ Route::prefix('orders/{order}')->whereNumber('order')->name('orders.')->group(fu
     Route::post('transition', [OrderController::class, 'transition'])->name('transition');
     Route::post('note', [OrderController::class, 'note'])->name('note');
     Route::post('resend', [OrderController::class, 'resend'])->name('resend');
+    // «Copiar enlace del pedido»: the link of the confirmation email, as JSON for the copy button. Throttled, so a
+    // session cannot collect the link of every order (the reason it has no MCP tool, docs/operations/mcp.md).
+    Route::post('link', OrderLinkController::class)->middleware('throttle:30,1')->name('link');
 });
 
 // «Reintentar» the sending of an order to Odoo (administrators only).

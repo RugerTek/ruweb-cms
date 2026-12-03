@@ -14,6 +14,7 @@ use App\Models\OdooOutboxEntry;
 use App\Models\Order;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Traits\Localizable;
 use Throwable;
@@ -25,9 +26,10 @@ use Throwable;
  * - queueOrder()/queueLead() only write that row, so they are safe inside a visitor's request or a payment webhook:
  *   nothing here calls Odoo while a customer waits.
  * - run(), from `odoo:send-outbox` every minute, sends the due rows in batches of `cms.odoo.outbox_batch_size` until
- *   `cms.odoo.run_seconds` are spent. Each row is claimed first (pending → sending) so two overlapping runs never send it
- *   twice; a row left in `sending` by a run that died goes back to pending after STALE_SENDING_MINUTES, and the senders
- *   look the record up in Odoo before creating it again, so a cut response never duplicates it.
+ *   `cms.odoo.run_seconds` are spent, each one holding LOCK (shared with «Volver a emparejar»). Each row is claimed
+ *   first (pending → sending) so two overlapping runs never send it twice; a row left in `sending` by a run that died
+ *   goes back to pending after STALE_SENDING_MINUTES, and the senders look the record up in Odoo before creating it
+ *   again, so a cut response never duplicates it.
  * - Odoo down, slow or answering garbage (OdooErrorReason::retryable()) → the row waits `cms.odoo.retry_minutes`
  *   (1, 5, 15, 60, 240…) and is tried again, up to `cms.odoo.max_attempts`; then, or at once for anything a person must
  *   fix (credentials, a product without its Odoo pair, values Odoo rejects), it stays `failed` with a sanitized message
@@ -41,6 +43,13 @@ final class OdooOutbox
     /** Minutes after which a row still `sending` is considered abandoned by a run that died. */
     public const STALE_SENDING_MINUTES = 10;
 
+    /**
+     * Held while one row is sent (from the claim to the saved result) and by «Volver a emparejar»
+     * (OdooConnectionOperations::rematch()), so a send that started against the previous Odoo cannot save its id after
+     * the rematch forgot them, nor bring back the customer link it created there.
+     */
+    public const LOCK = 'odoo:outbox-send';
+
     /** error_reason of the site's own failures (the others are OdooErrorReason values). */
     public const ERROR_UNLINKED_PRODUCT = 'unlinked_product';
 
@@ -53,6 +62,12 @@ final class OdooOutbox
 
     /** warning of a sent order whose total in Odoo differs from the site's (taxes, shipping without a product). */
     public const WARNING_TOTAL_MISMATCH = 'total_mismatch';
+
+    /**
+     * warning of a row sent to a previous Odoo database (OdooConnectionOperations::rematch()): it stays `sent`, so it is
+     * never sent to the new one, without the id that only meant something there (`odoo_name` keeps its reference).
+     */
+    public const WARNING_PREVIOUS_DATABASE = 'previous_database';
 
     /** Longest error_detail kept. */
     public const DETAIL_LIMIT = 500;
@@ -138,16 +153,29 @@ final class OdooOutbox
     }
 
     /**
-     * Send one row now. Returns sent, retrying or failed; null when another run had already claimed it.
+     * Send one row now, holding LOCK. Returns sent, retrying or failed; null when another run had already claimed it
+     * or a «Volver a emparejar» is going on (the row stays pending for the next run).
      *
      * @return 'sent'|'retrying'|'failed'|null
      */
     public function send(OdooOutboxEntry $entry): ?string
     {
-        if (! $this->claim($entry)) {
+        $lock = Cache::lock(self::LOCK, self::STALE_SENDING_MINUTES * 60);
+        if (! $lock->get()) {
             return null;
         }
+        try {
+            return $this->claim($entry) ? $this->deliver($entry) : null;
+        } finally {
+            $lock->release();
+        }
+    }
 
+    /**
+     * @return 'sent'|'retrying'|'failed'
+     */
+    private function deliver(OdooOutboxEntry $entry): string
+    {
         try {
             // What is written into Odoo (order note, lead texts) is in the site's base language, for the seller.
             $result = $this->withLocale(Locale::baseCode(), fn (): OdooSendResult => match ($entry->kind) {

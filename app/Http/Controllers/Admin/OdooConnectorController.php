@@ -83,15 +83,31 @@ class OdooConnectorController extends Controller
             'shopCatalog' => app(ShopModule::class)->catalog(),
             'shopCheckout' => app(ShopModule::class)->checkout(),
             'odooStatus' => app(OdooStatus::class)->summary(),
+            'rematch' => [
+                'paired' => $this->connection->hasOdooIds(),
+                'counts' => $this->connection->rematchCounts(),
+                'last' => $this->connection->lastRematch(),
+            ],
         ]);
     }
 
-    /** Connection form: URL, database, login, transport, key expiry date and, when typed, a new API key. */
+    /**
+     * Connection form: URL, database, login, transport, key expiry date and, when typed, a new API key. Another Odoo
+     * database with paired records needs the `rematch` choice: `rematch` (forget the previous Odoo's ids and pair
+     * again) or `keep` (a copy of the same database, or a new address of the same Odoo).
+     */
     public function updateConnection(Request $request): RedirectResponse
     {
         $revision = $request->filled('expected_revision') ? (string) $request->input('expected_revision') : null;
+        $rematch = match ($request->input('rematch')) {
+            'rematch' => true,
+            'keep' => false,
+            default => null,
+        };
+        $input = $request->only(OdooConnectionOperations::CONNECTION_SETTINGS);
         try {
-            $this->connection->saveConnection($request->user(), $request->only(OdooConnectionOperations::CONNECTION_SETTINGS), (string) $request->input('api_key', ''), $revision);
+            $rematched = $rematch === true && $this->connection->changesDatabase($input) && $this->connection->hasOdooIds();
+            $this->connection->saveConnection($request->user(), $input, (string) $request->input('api_key', ''), $revision, $rematch);
             if ($request->boolean('forget_api_key') && trim((string) $request->input('api_key', '')) === '') {
                 $this->connection->forgetApiKey($request->user());
             }
@@ -102,10 +118,11 @@ class OdooConnectorController extends Controller
         }
 
         if ($request->boolean('then_test')) {
-            return $this->testAndRedirect($request);
+            // The reminder of the rematch travels with the test's answer, ok or not.
+            return $this->testAndRedirect($request, $rematched ? __('odoo.rematch_done_tested') : null);
         }
 
-        return $this->detail()->with('success', __('odoo.connection_saved'));
+        return $this->detail()->with('success', __($rematched ? 'odoo.rematch_done_connection' : 'odoo.connection_saved'));
     }
 
     /** "Test connection" with the saved connection. */
@@ -185,6 +202,21 @@ class OdooConnectorController extends Controller
     }
 
     /**
+     * «Volver a emparejar» (confirmed in the browser): forget the previous Odoo's ids and read the catalog again. Its
+     * error goes under `rematch_action`, shown next to the button only (`rematch` belongs to the connection form).
+     */
+    public function rematch(Request $request): RedirectResponse
+    {
+        try {
+            $this->connection->rematch($request->user());
+        } catch (ValidationException $exception) {
+            return $this->detail('odoo-state')->withErrors(['rematch_action' => $exception->errors()['rematch'] ?? array_merge(...array_values($exception->errors()))]);
+        }
+
+        return $this->detail('odoo-state')->with('success', __('odoo.rematch_done'));
+    }
+
+    /**
      * `lead_forms` in the format OdooOutbox reads: `all` («Todos los formularios») or the ticked `cms.forms` keys
      * separated by commas. A key no longer in `cms.forms` but already saved may stay ticked. A plain string (`all`,
      * `contact,quote`) is passed on as it came, for the setting's own rule.
@@ -212,14 +244,18 @@ class OdooConnectorController extends Controller
         return implode(',', $ticked);
     }
 
-    private function testAndRedirect(Request $request): RedirectResponse
+    /** @param  string|null  $notice  what the save before the test did and the admin must still read (a rematch) */
+    private function testAndRedirect(Request $request, ?string $notice = null): RedirectResponse
     {
         $row = $this->connection->test($request->user());
         $redirect = $this->detail('odoo-test');
 
-        return $row->last_status === OdooSyncCursor::STATUS_OK
-            ? $redirect->with('success', __('odoo.test_ok'))
-            : $redirect->withErrors(['odoo_test' => __('odoo.test_failed')]);
+        if ($row->last_status === OdooSyncCursor::STATUS_OK) {
+            return $redirect->with('success', trim(__('odoo.test_ok').' '.$notice));
+        }
+        $redirect->withErrors(['odoo_test' => __('odoo.test_failed')]);
+
+        return $notice === null ? $redirect : $redirect->with('success', $notice);
     }
 
     private function detail(?string $fragment = null): RedirectResponse

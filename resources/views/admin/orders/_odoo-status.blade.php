@@ -1,6 +1,7 @@
 {{--
     Odoo outbox state of one order (plans: diseno-odoo.md §4.2), included in admin/orders/show. Shown only once the
-    order is in the queue (App\Services\Odoo\Outbox\OdooOutbox): sent (with its Odoo number and a link), waiting (with
+    order is in the queue (App\Services\Odoo\Outbox\OdooOutbox): sent (with its Odoo number and a link; sent to a previous
+    Odoo database after «Volver a emparejar»: its number and no link, the id belongs to that database), waiting (with
     the next attempt and, for administrators, "Retry now" when Odoo is back), or failed (with the sanitized reason and
     "Retry" for administrators). Both buttons are OdooConnectionOperations::retryOrder(), like MCP `odoo_retry`. Never shows credentials
     nor raw answers from Odoo: only the stored, cut error text.
@@ -31,13 +32,17 @@
         </h2>
         <div class="space-y-2 text-sm">
             @if($odooEntry->status === \App\Models\OdooOutboxEntry::STATUS_SENT)
-                @if($odooEntry->odoo_name)
+                @if($odooEntry->warning === \App\Services\Odoo\Outbox\OdooOutbox::WARNING_PREVIOUS_DATABASE)
+                    <p class="text-gray-300" data-odoo-previous-database>{{ __('odoo_outbox.warning_previous_database', ['name' => $odooEntry->odoo_name ?: '—']) }}</p>
+                @elseif($odooEntry->odoo_name)
                     <p class="text-gray-200">{{ __('odoo_outbox.sent_as', ['name' => $odooEntry->odoo_name]) }}</p>
                 @endif
                 @if($odooEntry->sent_at)
                     <p class="text-xs text-gray-500">{{ __('odoo_outbox.sent_at', ['date' => $odooEntry->sent_at->format('d/m/Y H:i')]) }}</p>
                 @endif
-                <p class="text-xs text-gray-500">{{ __(($odooSettings['confirm_orders'] ?? false) ? 'odoo_outbox.confirmed_help' : 'odoo_outbox.quotation_help') }}</p>
+                @if($odooEntry->warning !== \App\Services\Odoo\Outbox\OdooOutbox::WARNING_PREVIOUS_DATABASE)
+                    <p class="text-xs text-gray-500">{{ __(($odooSettings['confirm_orders'] ?? false) ? 'odoo_outbox.confirmed_help' : 'odoo_outbox.quotation_help') }}</p>
+                @endif
                 @if($odooEntry->warning === \App\Services\Odoo\Outbox\OdooOutbox::WARNING_TOTAL_MISMATCH)
                     <p class="text-xs text-orange-300" data-odoo-warning>{{ __('odoo_outbox.warning_total_mismatch') }}</p>
                 @endif

@@ -2,7 +2,8 @@
     State of the Odoo runs (part of admin/connectors/odoo.blade.php), from $odooStatus = OdooStatus::summary(): the last
     catalog run (status, "Importing N of M", counts, error texts, the alert after cms.odoo.failing_runs_before_alert
     failed runs in a row), "Sync now" / "Sync everything", and the outbox of orders and leads (OdooOutbox::counts())
-    with "Retry failed". Writes nothing itself.
+    with "Retry failed", and «Volver a emparejar» (confirmed, OdooConnectionOperations::rematch()) with the last one. Writes
+    nothing itself.
 --}}
 <section id="odoo-state" class="{{ $section }}" aria-labelledby="odoo-state-title">
     <div class="flex flex-wrap items-start justify-between gap-3">
@@ -82,6 +83,38 @@
                 @csrf
                 <button type="submit" class="{{ $secondary }}" data-odoo-retry>{{ __('odoo.action_retry_failed') }}</button>
             </form>
+        @endif
+    </div>
+
+    <div id="odoo-rematch" class="mt-5 border-t border-white/[0.06] pt-4 space-y-2 text-sm" data-odoo-rematch>
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="max-w-2xl">
+                <span class="block text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">{{ __('odoo.rematch_title') }}</span>
+                <p class="text-xs text-gray-400">{{ __('odoo.rematch_help') }}</p>
+            </div>
+            @if($rematch['paired'])
+                <form method="POST" action="{{ route('admin.connectors.odoo.rematch') }}" data-odoo-rematch-form
+                      data-confirm="{{ __('odoo.rematch_confirm', array_intersect_key($rematch['counts'], array_flip(['products', 'customers', 'orders', 'leads']))) }}"
+                      data-confirm-title="{{ __('odoo.rematch_title') }}"
+                      data-confirm-label="{{ __('odoo.action_rematch') }}"
+                      data-confirm-tone="danger">
+                    @csrf
+                    <button type="submit" class="px-3 py-2 border border-red-500/30 text-red-300 hover:bg-red-500/10 text-sm font-medium rounded-md transition-colors">{{ __('odoo.action_rematch') }}</button>
+                </form>
+            @endif
+        </div>
+        @if($rematch['paired'] && $rematch['counts']['without_reference'] > 0)
+            <p class="text-xs text-amber-300" data-odoo-rematch-without-reference>{{ trans_choice('odoo.rematch_without_reference', $rematch['counts']['without_reference'], ['count' => $rematch['counts']['without_reference']]) }}</p>
+        @endif
+        @error('rematch_action')<p class="text-red-400 text-xs" role="alert">{{ $message }}</p>@enderror
+        @if($rematch['last'])
+            <p class="text-xs text-gray-400" data-odoo-rematch-last>
+                {{ __('odoo.rematch_last', [
+                    'date' => $rematch['last']['at'] ? \Illuminate\Support\Carbon::parse($rematch['last']['at'])->format('d/m/Y H:i') : '—',
+                    'by' => $rematch['last']['by'] ?? __('odoo.rematch_by_unknown'),
+                    'reason' => \Illuminate\Support\Facades\Lang::has('odoo.rematch_reason_'.$rematch['last']['reason']) ? __('odoo.rematch_reason_'.$rematch['last']['reason']) : $rematch['last']['reason'],
+                ]) }}
+            </p>
         @endif
     </div>
 </section>

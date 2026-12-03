@@ -327,6 +327,7 @@ class McpServerController extends Controller
         $handlers['odoo_test'] = fn ($req, $args) => $this->connectors->odooTest($this->synth($req));
         $handlers['odoo_sync'] = fn ($req, $args) => $this->connectors->odooSync($this->synth($req, $args));
         $handlers['odoo_retry'] = fn ($req, $args) => $this->connectors->odooRetry($this->synth($req, $args));
+        $handlers['odoo_rematch'] = fn ($req, $args) => $this->connectors->odooRematch($this->synth($req, $args));
 
         // Admin > Actividad de soporte: read-only, administrator only.
         $handlers['support_activity_list'] = fn ($req, $args) => app(McpSupportActivityController::class)->index($this->synth($req, $args));

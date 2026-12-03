@@ -8,6 +8,7 @@ use App\Connectors\Odoo\OdooConnector;
 use App\Connectors\Odoo\OdooErrorReason;
 use App\Connectors\Odoo\OdooFeature;
 use App\Connectors\Odoo\OdooLanguage;
+use App\Models\OdooLink;
 use App\Models\OdooSyncCursor;
 use App\Services\Odoo\Catalog\OdooCatalogSync;
 use App\Services\Odoo\Outbox\OdooOutbox;
@@ -18,7 +19,8 @@ use App\Services\Odoo\Outbox\OdooOutbox;
  * reason and when the last successful one was), each feature (switched
  * on, possible with the installed apps), the catalog run (the `templates` row of OdooCatalogSync: status, counts,
  * "Importing N of M", errors as texts, failures in a row), the outbox (OdooOutbox::counts()) and the days left on the API
- * key. Never calls Odoo and never contains the API key, the URL with credentials nor raw Odoo answers.
+ * key, and the links to Odoo ids with the last «Volver a emparejar» (`rematch`). Never calls Odoo and never contains
+ * the API key, the URL with credentials nor raw Odoo answers.
  */
 final class OdooStatus
 {
@@ -44,7 +46,8 @@ final class OdooStatus
      *     api_key_saved: bool,
      *     api_key_expires_on: string|null,
      *     api_key_days_left: int|null,
-     *     api_key_warning: 'expired'|'expiring'|null
+     *     api_key_warning: 'expired'|'expiring'|null,
+     *     rematch: array{links: int, last: array{at: string|null, reason: string, by: string|null, counts: array<string, int>}|null}
      * }
      */
     public function summary(): array
@@ -93,6 +96,7 @@ final class OdooStatus
                 $days <= OdooConnectionOperations::EXPIRY_WARNING_DAYS => 'expiring',
                 default => null,
             },
+            'rematch' => ['links' => OdooLink::query()->count(), 'last' => $this->connection->lastRematch()],
         ];
     }
 

@@ -15,6 +15,10 @@ use Throwable;
  * contact form, test email) asks here, and none of them may block a feature when email is off or fails: they log
  * and go on (Fabrizio's rule, «RuWeb hosteada/autohosteada y correo»).
  *
+ * Where the configuration comes from (source()): `panel` when the provider chosen in Admin > Email is complete, else
+ * `server` when the deployment's .env can send on its own (BREVO_API_KEY, or MAIL_MAILER smtp/sendmail/ses/… with
+ * what it needs), else none. The panel always wins over .env; the switch `mail_enabled` gates both.
+ *
  * Secrets (the Brevo key and the SMTP password) are `password` settings, stored encrypted, never returned to a form
  * or through MCP; summary() reports only whether they are set. Error messages are scrubbed of both before storing.
  */
@@ -31,6 +35,28 @@ final class MailSettings
 
     /** Seconds an SMTP connection may wait, so a wrong host fails the test email instead of hanging the panel. */
     public const SMTP_TIMEOUT = 15;
+
+    public const SOURCE_PANEL = 'panel';
+
+    public const SOURCE_SERVER = 'server';
+
+    /** .env mailers that do not deliver anything: they never count as «configured on the server». */
+    private const NON_DELIVERING_MAILERS = ['', 'log', 'array'];
+
+    /** Laravel's placeholder sender (config/mail.php): a site still using it has no real sender. */
+    private const PLACEHOLDER_FROM = 'hello@example.com';
+
+    /** Laravel's default APP_NAME, which MAIL_FROM_NAME falls back to: not a real sender name either. */
+    private const PLACEHOLDER_FROM_NAME = 'Laravel';
+
+    /**
+     * The SMTP server config/mail.php fills in without MAIL_HOST/MAIL_PORT (also .env.example's values): nothing
+     * listens there, so it never counts as «configured on the server». A local server on a real port does.
+     */
+    private const PLACEHOLDER_SMTP = ['127.0.0.1', 2525];
+
+    /** Config key where apply() keeps the .env values it overwrites, so the screen can still describe them. */
+    private const SERVER_SNAPSHOT = 'mail.ruweb_server';
 
     private const LAST_ERROR_KEY = 'mail:last_error';
 
@@ -49,12 +75,122 @@ final class MailSettings
         return (bool) Setting::get('mail_enabled', false);
     }
 
-    /** The chosen provider has what it needs to connect: the Brevo key, or the SMTP host and port. */
+    /** Email can connect: the provider chosen in the panel is complete, or the server's .env can send on its own. */
     public function configured(): bool
+    {
+        return $this->source() !== null;
+    }
+
+    /** The provider chosen in Admin > Email is complete with panel values: the Brevo key, or the SMTP host and port. */
+    public function panelConfigured(): bool
     {
         return $this->provider() === self::PROVIDER_SMTP
             ? $this->smtpHost() !== '' && $this->smtpPort() > 0
-            : $this->brevoKey() !== '';
+            : trim((string) $this->setting('brevo_api_key')) !== '';
+    }
+
+    /** `panel`, `server` (.env) or null: where the email that goes out is configured. The panel wins. */
+    public function source(): ?string
+    {
+        if ($this->panelConfigured()) {
+            return self::SOURCE_PANEL;
+        }
+
+        return $this->server() !== null ? self::SOURCE_SERVER : null;
+    }
+
+    /**
+     * What the deployment's .env sends with when the panel provider is incomplete, as mailer() resolves it: with Brevo
+     * chosen (the default) BREVO_API_KEY comes first, otherwise MAIL_MAILER. Null when .env cannot deliver (log,
+     * array, SMTP without a host or with Laravel's placeholder 127.0.0.1:2525, Brevo without a key, or a failover or
+     * roundrobin mailer none of whose mailers can: Laravel's default failover is that placeholder SMTP, then the log).
+     * Host and port only; never a user, password or key.
+     *
+     * @return array{mailer: string, host: string|null, port: int|null}|null
+     */
+    public function server(): ?array
+    {
+        $env = $this->serverConfig();
+        if ($this->provider() === self::PROVIDER_BREVO && $env['brevo_key']) {
+            return ['mailer' => self::PROVIDER_BREVO, 'host' => null, 'port' => null];
+        }
+
+        return $this->delivering($env['default'], $env);
+    }
+
+    /**
+     * $mailer as server() reports it, or null when it cannot deliver. A failover or roundrobin mailer delivers when one
+     * of its mailers does, and is reported as itself.
+     *
+     * @param  array{default: string, smtp_host: string, smtp_port: int|null, brevo_key: bool, from_address: string}  $env
+     * @param  list<string>  $seen  mailers already resolved (a failover listing itself)
+     * @return array{mailer: string, host: string|null, port: int|null}|null
+     */
+    private function delivering(string $mailer, array $env, array $seen = []): ?array
+    {
+        if (in_array($mailer, self::NON_DELIVERING_MAILERS, true) || in_array($mailer, $seen, true)) {
+            return null;
+        }
+        if ($mailer === self::PROVIDER_SMTP) {
+            $placeholder = [$env['smtp_host'], $env['smtp_port']] === self::PLACEHOLDER_SMTP;
+
+            return $env['smtp_host'] !== '' && ! $placeholder ? ['mailer' => $mailer, 'host' => $env['smtp_host'], 'port' => $env['smtp_port']] : null;
+        }
+        if ($mailer === self::PROVIDER_BREVO) {
+            return $env['brevo_key'] ? ['mailer' => $mailer, 'host' => null, 'port' => null] : null;
+        }
+        if (in_array(config("mail.mailers.$mailer.transport"), ['failover', 'roundrobin'], true)) {
+            foreach ((array) config("mail.mailers.$mailer.mailers", []) as $child) {
+                if ($this->delivering((string) $child, $env, [...$seen, $mailer]) !== null) {
+                    return ['mailer' => $mailer, 'host' => null, 'port' => null];
+                }
+            }
+
+            return null;
+        }
+
+        return ['mailer' => $mailer, 'host' => null, 'port' => null];
+    }
+
+    /** Short, secret-free name of the .env mailer: «SMTP mail.example.com:587», «Brevo (BREVO_API_KEY)», «ses». */
+    public function serverLabel(): ?string
+    {
+        $server = $this->server();
+
+        return match ($server['mailer'] ?? null) {
+            null => null,
+            self::PROVIDER_SMTP => 'SMTP '.$server['host'].($server['port'] ? ':'.$server['port'] : ''),
+            self::PROVIDER_BREVO => 'Brevo (BREVO_API_KEY)',
+            default => $server['mailer'],
+        };
+    }
+
+    /**
+     * Sender of every email: the panel's, else MAIL_FROM_ADDRESS. Null while neither is set or .env still has
+     * Laravel's placeholder.
+     */
+    public function fromAddress(): ?string
+    {
+        $address = trim((string) Setting::get('mail_from_address'));
+        if ($address === '') {
+            $address = trim((string) config(self::SERVER_SNAPSHOT.'.from_address', config('mail.from.address')));
+        }
+
+        return $address !== '' && strcasecmp($address, self::PLACEHOLDER_FROM) !== 0 ? $address : null;
+    }
+
+    /**
+     * Sender name of every email: the panel's, else MAIL_FROM_NAME (which falls back to APP_NAME). Null while neither
+     * is set or it is still Laravel's default «Laravel».
+     */
+    public function fromName(): ?string
+    {
+        $name = trim((string) Setting::get('mail_from_name'));
+        if ($name === '') {
+            $name = trim((string) config('mail.from.name'));
+        }
+
+        return $name !== '' && strcasecmp($name, self::PLACEHOLDER_FROM_NAME) !== 0 ? $name : null;
     }
 
     /** Email goes out: switched on and complete. When false, customers and administrators get no email at all. */
@@ -70,7 +206,7 @@ final class MailSettings
     public function mailer(): string
     {
         if ($this->provider() === self::PROVIDER_SMTP) {
-            return $this->configured() ? self::PROVIDER_SMTP : (string) config('mail.default');
+            return $this->panelConfigured() ? self::PROVIDER_SMTP : (string) config('mail.default');
         }
 
         return $this->brevoKey() !== '' ? self::PROVIDER_BREVO : (string) config('mail.default');
@@ -95,7 +231,10 @@ final class MailSettings
             if (! Schema::hasTable('settings')) {
                 return;
             }
-            if ($this->provider() === self::PROVIDER_SMTP && $this->configured()) {
+            if (config(self::SERVER_SNAPSHOT) === null) {
+                config([self::SERVER_SNAPSHOT => $this->serverConfig()]);
+            }
+            if ($this->provider() === self::PROVIDER_SMTP && $this->panelConfigured()) {
                 config(['mail.mailers.smtp' => $this->smtpConfig()]);
                 Mail::purge(self::PROVIDER_SMTP);
             }
@@ -193,16 +332,45 @@ final class MailSettings
         return is_array($error) && isset($error['message'], $error['at']) ? $error + ['provider' => $this->provider()] : null;
     }
 
-    /** Remove the configured secrets from a message (some servers echo credentials back) and shorten it. */
+    /**
+     * Remove the configured secrets from a message (some servers echo credentials back) and shorten it: the panel's
+     * SMTP password and Brevo key, BREVO_API_KEY, MAIL_PASSWORD and the user and password inside MAIL_URL (as written
+     * and decoded).
+     */
     public function scrub(string $message): string
     {
-        foreach ([(string) $this->setting('smtp_password'), $this->brevoKey()] as $secret) {
+        foreach ($this->secrets() as $secret) {
             if (strlen($secret) >= 4) {
                 $message = str_replace($secret, '[oculto]', $message);
             }
         }
 
         return mb_substr(trim($message), 0, self::ERROR_MAX);
+    }
+
+    /**
+     * Every mail secret a delivery error could echo, longest first (so a password inside the URL is hidden whole).
+     *
+     * @return list<string>
+     */
+    private function secrets(): array
+    {
+        $secrets = [(string) $this->setting('smtp_password'), $this->brevoKey(), (string) config('mail.mailers.smtp.password')];
+        $url = (string) config('mail.mailers.smtp.url');
+        $parts = $url !== '' ? parse_url($url) : false;
+        if (is_array($parts)) {
+            foreach (['user', 'pass'] as $part) {
+                $value = (string) ($parts[$part] ?? '');
+                array_push($secrets, $value, rawurldecode($value));
+            }
+            if (isset($parts['user']) || isset($parts['pass'])) {
+                $secrets[] = $url;
+            }
+        }
+        $secrets = array_values(array_unique(array_filter($secrets, fn (string $secret): bool => $secret !== '')));
+        usort($secrets, fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+
+        return $secrets;
     }
 
     /**
@@ -218,7 +386,10 @@ final class MailSettings
             'enabled' => $this->enabled(),
             'configured' => $this->configured(),
             'active' => $this->active(),
-            'from_address' => trim((string) Setting::get('mail_from_address')) ?: null,
+            'source' => $this->source(),
+            'panel_configured' => $this->panelConfigured(),
+            'server' => $this->server() === null ? null : $this->server() + ['label' => $this->serverLabel()],
+            'from_address' => $this->fromAddress(),
             'brevo' => ['key_configured' => $this->brevoKey() !== ''],
             'smtp' => [
                 'host' => $this->smtpHost() ?: null,
@@ -229,6 +400,31 @@ final class MailSettings
             ],
             'last_error' => $this->lastError(),
             'guide' => 'docs/operations/email.md',
+        ];
+    }
+
+    /**
+     * The .env mail values, as they were before apply() wrote the panel's over them (non-secret, except whether
+     * BREVO_API_KEY is set).
+     *
+     * @return array{default: string, smtp_host: string, smtp_port: int|null, brevo_key: bool, from_address: string}
+     */
+    private function serverConfig(): array
+    {
+        $snapshot = config(self::SERVER_SNAPSHOT);
+        if (is_array($snapshot)) {
+            return $snapshot;
+        }
+        $url = (string) config('mail.mailers.smtp.url');
+        $host = trim((string) ($url !== '' ? parse_url($url, PHP_URL_HOST) : config('mail.mailers.smtp.host')));
+        $port = (int) ($url !== '' ? parse_url($url, PHP_URL_PORT) : config('mail.mailers.smtp.port'));
+
+        return [
+            'default' => (string) config('mail.default'),
+            'smtp_host' => $host,
+            'smtp_port' => $port >= 1 && $port <= 65535 ? $port : null,
+            'brevo_key' => trim((string) config('mail.mailers.brevo.key')) !== '',
+            'from_address' => trim((string) config('mail.from.address')),
         ];
     }
 
