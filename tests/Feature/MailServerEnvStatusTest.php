@@ -202,6 +202,23 @@ class MailServerEnvStatusTest extends TestCase
         $this->assertSame(['mailer' => 'smtp', 'host' => '127.0.0.1', 'port' => 25], $mail->server());
     }
 
+    public function test_env_failover_counts_only_when_one_of_its_mailers_delivers(): void
+    {
+        // MAIL_MAILER=failover with Laravel's default chain: the placeholder SMTP, then the log. Every email ends in the log.
+        config(['mail.default' => 'failover', 'mail.mailers.smtp.host' => '127.0.0.1', 'mail.mailers.smtp.port' => 2525, 'mail.ruweb_server' => null]);
+        $mail = app(MailSettings::class);
+        $this->assertNull($mail->server(), 'a failover that can only reach the log sends nothing');
+        $this->assertNull($mail->source());
+
+        // With a real SMTP server first in the chain it is a setup, named as the failover mailer.
+        config(['mail.mailers.smtp.host' => 'smtp.servidor.test', 'mail.mailers.smtp.port' => 587]);
+        $this->assertSame(['mailer' => 'failover', 'host' => null, 'port' => null], $mail->server());
+
+        // A chain that lists itself never loops.
+        config(['mail.mailers.failover.mailers' => ['failover', 'log']]);
+        $this->assertNull($mail->server());
+    }
+
     public function test_errors_never_show_the_env_smtp_password_nor_the_credentials_of_mail_url(): void
     {
         $this->envSmtp();

@@ -74,7 +74,9 @@ resolves it: with Brevo chosen (the default) `BREVO_API_KEY` comes first, then `
 `MAIL_MAILER`. `.env` counts as able to send when that mailer delivers: `smtp` with a `MAIL_HOST` (or `MAIL_URL`)
 other than Laravel's placeholder `127.0.0.1:2525` (what `config/mail.php` fills in without `MAIL_HOST`/`MAIL_PORT`,
 and `.env.example`'s values; a local server on a real port, such as `127.0.0.1:25`, counts),
-`brevo` with a key, or any other real transport (`sendmail`, `ses`, `failover`…); `log` and `array` never count.
+`brevo` with a key, `failover` or `roundrobin` when one of their mailers counts (Laravel's default `failover` is the
+placeholder `smtp` and then `log`, so it does not), or any other real transport (`sendmail`, `ses`…); `log` and
+`array` never count.
 **The switch gates both**: a `.env` setup with «Activar envío de emails» off still sends no order, contact or
 connector email, and the screen says so. Only the host and port are shown (`server()`, `serverLabel()`); the `.env`
 user, password and key never are. `apply()` keeps the `.env` values it overwrites under `mail.ruweb_server`, so the

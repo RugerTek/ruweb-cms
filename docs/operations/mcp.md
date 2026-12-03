@@ -198,7 +198,8 @@ uses; `App\Policies\OrderPolicy` decides the role.
   and can pay the order, it never expires, and it is meant for a person to paste into WhatsApp. Through MCP any CMS
   role with a read-only key reads orders (`orders_list`, `orders_get`), so a tool would let any agent key collect a
   working link for every order; the orders tools promise above never to return it. The panel hands it out one order
-  at a time, by POST, to a signed-in user, and logs each copy. An agent that needs the customer to get the order asks
+  at a time, by POST, to a signed-in user, at most 30 a minute (`throttle:30,1`), and logs each copy. An agent that
+  needs the customer to get the order asks
   a person to copy the link in the panel.
 
 REST mirror (`routes/mcp-shop-checkout.php`): `GET /mcp/orders`, `GET /mcp/orders/{order}`,
@@ -265,8 +266,9 @@ through `App\Services\Connectors\ConnectorOperations`, the operation the panel u
   answer, and `odoo_status`), `odoo_sync {full?}` («Sincronizar ahora», or «Sincronizar todo» with `full`; the
   scheduler runs it within a minute), `odoo_retry {order_id?}` («Reintentar» of one order, or every failed order and
   contact form; answers `queued`) and `odoo_rematch {confirm: true}` («Volver a emparejar» after moving to another Odoo
-  database: forgets every Odoo id and pairs the catalog again by internal reference; orders and contact forms already
-  sent stay sent and are not sent again; deletes nothing of the site; `-32602` while a catalog run or a send to Odoo
+  database: forgets every Odoo id, empties the Odoo ids of the feature settings (pick them again with
+  `connectors_update` after `odoo_test`) and pairs the catalog again by internal reference; orders and contact forms
+  already sent stay sent and are not sent again; deletes nothing of the site; `-32602` while a catalog run or a send to Odoo
   is going on; answers `forgotten`).
 - `connectors_list`, `connectors_get` and `connectors_preview` are allowed to read-only and draft-only credentials
   (still administrator only); `connectors_update`, `connectors_rotate_token` and the `odoo_*` tools need full scope.

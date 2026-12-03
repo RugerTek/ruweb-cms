@@ -124,7 +124,9 @@ final class OdooConnectionOperations
 
     /**
      * Whether saving $input would point the connector at another Odoo database (another address or database name)
-     * than the one saved. A first connection (nothing saved yet) is not a change.
+     * than the one saved. An address typed where none is saved counts too: the callers only ask while records are
+     * paired (hasOdooIds()), which a first connection never has, and an address cleared earlier must not let the next
+     * one keep the previous Odoo's ids unasked.
      *
      * @param  array<string, mixed>  $input  url, database (as typed: the URL is reduced to its origin first)
      *
@@ -133,9 +135,6 @@ final class OdooConnectionOperations
     public function changesDatabase(array $input): bool
     {
         $before = $this->registry->settings(OdooConnector::KEY);
-        if (trim((string) ($before['url'] ?? '')) === '') {
-            return false;
-        }
         $after = $this->connectionInput($input);
 
         return $after['url'] !== (string) ($before['url'] ?? '') || $after['database'] !== (string) ($before['database'] ?? '');
@@ -144,8 +143,9 @@ final class OdooConnectionOperations
     /**
      * «Volver a emparejar»: the site moved to another Odoo database, so every id of the previous one is forgotten
      * (forgetOdooIds()) and the whole catalog is read again: products pair again by internal reference
-     * (OdooProductMapper), customers by email and orders by their number (OdooPartnerResolver, OdooOrderSender). No
-     * product, order or contact form of the site is deleted, and nothing is written in Odoo. Refused while a catalog
+     * (OdooProductMapper), customers by email and orders by their number (OdooPartnerResolver, OdooOrderSender). The
+     * Odoo ids of the feature settings are emptied, to be picked again after a test. No product, order or contact form
+     * of the site is deleted, and nothing is written in Odoo. Refused while a catalog
      * run is going or an order or lead is being sent (either would write ids of the previous Odoo back). Recorded as
      * the connector's last rematch.
      *
@@ -237,6 +237,8 @@ final class OdooConnectionOperations
             }
             if ($rematch && ! $sameDatabase) {
                 $this->forgetOdooIds($actor, self::REMATCH_CONNECTION_CHANGED);
+                // forgetOdooIds() emptied the Odoo ids of the feature settings in the row.
+                $connector->refresh();
             }
 
             return $connector;
@@ -269,7 +271,10 @@ final class OdooConnectionOperations
      * OdooOutbox::WARNING_PREVIOUS_DATABASE and their reference (`odoo_name`), so queueing the order again (a manual
      * payment is queued when placed and when paid) never sends it to the new Odoo, and «Abrir en Odoo» is gone (it
      * would open another record there). Rows still waiting or failed are sent again, looked up by number in the new
-     * Odoo first. Then «Sincronizar todo». Records it.
+     * Odoo first. The feature settings that hold an Odoo id (CHOICE_SETTINGS: catalog filter, price list, warehouse,
+     * shipping product, teams) are emptied too, so the catalog run and the sends that start within a minute never use
+     * ids of the previous database, which mean other records (or none) in the new one: a category or tag filter stops
+     * the catalog until one is picked again, and the rest fall back to having none. Then «Sincronizar todo». Records it.
      *
      * @return array{products: int, customers: int, orders: int, leads: int, without_reference: int}
      */
@@ -280,6 +285,11 @@ final class OdooConnectionOperations
         OdooOutboxEntry::query()->where('status', OdooOutboxEntry::STATUS_SENT)->whereNotNull('odoo_id')
             ->update(['odoo_model' => null, 'odoo_id' => null, 'warning' => OdooOutbox::WARNING_PREVIOUS_DATABASE, 'updated_at' => now()]);
         OdooOutboxEntry::query()->whereNotNull('odoo_id')->update(['odoo_model' => null, 'odoo_id' => null, 'odoo_name' => null, 'warning' => null, 'updated_at' => now()]);
+        $connector = Connector::query()->where('key', OdooConnector::KEY)->lockForUpdate()->first();
+        if ($connector !== null) {
+            $connector->settings_json = array_replace((array) $connector->settings_json, array_fill_keys(array_keys(self::CHOICE_SETTINGS), null));
+            $connector->save();
+        }
         // Resolved here: building the sync builds the OdooClient (no call to Odoo is made).
         app(OdooCatalogSync::class)->requestFull();
 

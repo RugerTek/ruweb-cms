@@ -114,6 +114,37 @@ class OdooRematchTest extends TestCase
         $this->assertNull(OdooLink::query()->where('odoo_model', 'product.template')->value('fingerprint'), 'paired by reference: only prices and stock follow Odoo');
     }
 
+    public function test_rematch_empties_the_odoo_ids_of_the_feature_settings(): void
+    {
+        $this->previousOdoo();
+        $ids = ['product_filter_id' => 7, 'pricelist_id' => 3, 'warehouse_id' => 2, 'shipping_product_id' => 41, 'orders_team_id' => 5, 'leads_team_id' => 6];
+        $connector = Connector::query()->where('key', OdooConnector::KEY)->firstOrFail();
+        $connector->settings_json = array_replace((array) $connector->settings_json, $ids + ['product_filter' => 'category', 'price_source' => 'pricelist']);
+        $connector->save();
+
+        $this->operations()->rematch($this->admin);
+
+        // They are ids of the previous database (another category, price list or team, or none, in the new one): the
+        // catalog run and the sends that start within a minute must not use them. The other settings stay.
+        $settings = $this->settings();
+        $this->assertSame(array_fill_keys(array_keys($ids), null), array_intersect_key($settings, $ids));
+        $this->assertSame(['category', 'pricelist', true], [$settings['product_filter'], $settings['price_source'], $settings['catalog_enabled']]);
+        $this->assertSame(self::DATABASE, $settings['database']);
+    }
+
+    public function test_an_address_cleared_before_still_asks_when_the_next_one_is_saved(): void
+    {
+        $this->previousOdoo();
+        $links = OdooLink::query()->count();
+        $this->saveConnection(['url' => '', 'database' => '', 'rematch' => 'keep'])->assertSessionHasNoErrors();
+        $this->assertSame('', $this->settings()['url']);
+
+        // The previous Odoo's ids are still there: another Odoo must not keep them unasked.
+        $this->saveConnection(['url' => 'https://otra.odoo.com', 'database' => 'otra-main-1'])->assertSessionHasErrors('rematch');
+        $this->assertSame('', $this->settings()['url']);
+        $this->assertSame($links, OdooLink::query()->count());
+    }
+
     public function test_products_without_internal_reference_are_counted_before_rematching(): void
     {
         $this->sync()->run();

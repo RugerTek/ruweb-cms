@@ -105,6 +105,17 @@ class AdminOrderLinkTest extends TestCase
         $this->postJson(route('admin.orders.link', $order))->assertNotFound();
     }
 
+    public function test_a_session_cannot_collect_the_links_of_every_order(): void
+    {
+        $order = CheckoutFixtures::order();
+        $this->actingAs($this->editor);
+        for ($i = 0; $i < 30; $i++) {
+            $this->postJson(route('admin.orders.link', $order))->assertOk();
+        }
+
+        $this->postJson(route('admin.orders.link', $order))->assertStatus(429)->assertJsonMissingPath('url');
+    }
+
     public function test_an_order_whose_link_cannot_be_read_keeps_the_button_and_says_why(): void
     {
         $order = CheckoutFixtures::order();

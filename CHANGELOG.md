@@ -17,6 +17,11 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
   - «Guardar y probar» con re-emparejado conserva el recordatorio de revisar lista de precios, almacén, producto de envío y equipos; el error del botón de re-emparejar aparece una sola vez (en Estado).
   - Correo por `.env`: `MAIL_MAILER=smtp` sin `MAIL_HOST` (Laravel completa `127.0.0.1:2525`) ya no cuenta como configurado; los errores ocultan también `MAIL_PASSWORD` y el usuario y la clave de `MAIL_URL`; el nombre de remitente «Laravel» (APP_NAME por defecto) no completa la tarea del Dashboard.
   - «Copiar enlace del pedido» queda sin herramienta MCP a propósito, con la exención y su motivo en `docs/operations/mcp.md` (el enlace es la llave del pedido y las claves MCP de solo lectura leen todos los pedidos).
+- **Segunda revisión de Claude Ship:**
+  - «Volver a emparejar» vacía también los ids de Odoo de Funciones (lista de precios, almacén, producto de envío, equipos y categoría o etiqueta del filtro): eran de la base anterior y la corrida del catálogo y los envíos arrancan en menos de un minuto. Los mensajes piden elegirlos de nuevo después de probar la conexión.
+  - Guardar una dirección de Odoo después de haberla vaciado vuelve a preguntar si es otro Odoo cuando quedan vínculos de la base anterior.
+  - Correo por `.env`: `MAIL_MAILER=failover` o `roundrobin` cuenta como configurado solo si alguno de sus mailers entrega (el `failover` de Laravel por defecto es el SMTP de ejemplo y después el log).
+  - «Copiar enlace del pedido» admite hasta 30 pedidos por minuto por usuario.
 
 ## 1.6.0 - 2026-11-30
 

@@ -189,7 +189,8 @@ keys), and a flag on orders with a charge to review ([payments.md](payments.md#s
 resend the email the order page link to send by WhatsApp when the email did not go out. It is the very URL of the
 confirmation email (`OrderPlacedCustomer::orderUrl()`), so it grants nothing more: it does not expire and works while
 the catalog is on. The page never contains the token: the button asks `admin.orders.link` (POST, JSON,
-`Cache-Control: no-store`, `App\Http\Controllers\Admin\OrderLinkController`, logged with the order and user ids) and
+`Cache-Control: no-store`, `App\Http\Controllers\Admin\OrderLinkController`, at most 30 a minute per user, logged with
+the order and user ids) and
 copies it, or shows it selected for a manual copy when the browser refuses the clipboard. An order whose encrypted
 token cannot be read (another `APP_KEY`) keeps the button disabled with the reason; the customer's link still works.
 There is no MCP tool for it, on purpose: see the exemption in [mcp.md](../operations/mcp.md#orders-and-payments).

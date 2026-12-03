@@ -102,8 +102,9 @@ final class MailSettings
     /**
      * What the deployment's .env sends with when the panel provider is incomplete, as mailer() resolves it: with Brevo
      * chosen (the default) BREVO_API_KEY comes first, otherwise MAIL_MAILER. Null when .env cannot deliver (log,
-     * array, SMTP without a host or with Laravel's placeholder 127.0.0.1:2525, Brevo without a key). Host and port
-     * only; never a user, password or key.
+     * array, SMTP without a host or with Laravel's placeholder 127.0.0.1:2525, Brevo without a key, or a failover or
+     * roundrobin mailer none of whose mailers can: Laravel's default failover is that placeholder SMTP, then the log).
+     * Host and port only; never a user, password or key.
      *
      * @return array{mailer: string, host: string|null, port: int|null}|null
      */
@@ -113,8 +114,21 @@ final class MailSettings
         if ($this->provider() === self::PROVIDER_BREVO && $env['brevo_key']) {
             return ['mailer' => self::PROVIDER_BREVO, 'host' => null, 'port' => null];
         }
-        $mailer = $env['default'];
-        if (in_array($mailer, self::NON_DELIVERING_MAILERS, true)) {
+
+        return $this->delivering($env['default'], $env);
+    }
+
+    /**
+     * $mailer as server() reports it, or null when it cannot deliver. A failover or roundrobin mailer delivers when one
+     * of its mailers does, and is reported as itself.
+     *
+     * @param  array{default: string, smtp_host: string, smtp_port: int|null, brevo_key: bool, from_address: string}  $env
+     * @param  list<string>  $seen  mailers already resolved (a failover listing itself)
+     * @return array{mailer: string, host: string|null, port: int|null}|null
+     */
+    private function delivering(string $mailer, array $env, array $seen = []): ?array
+    {
+        if (in_array($mailer, self::NON_DELIVERING_MAILERS, true) || in_array($mailer, $seen, true)) {
             return null;
         }
         if ($mailer === self::PROVIDER_SMTP) {
@@ -124,6 +138,15 @@ final class MailSettings
         }
         if ($mailer === self::PROVIDER_BREVO) {
             return $env['brevo_key'] ? ['mailer' => $mailer, 'host' => null, 'port' => null] : null;
+        }
+        if (in_array(config("mail.mailers.$mailer.transport"), ['failover', 'roundrobin'], true)) {
+            foreach ((array) config("mail.mailers.$mailer.mailers", []) as $child) {
+                if ($this->delivering((string) $child, $env, [...$seen, $mailer]) !== null) {
+                    return ['mailer' => $mailer, 'host' => null, 'port' => null];
+                }
+            }
+
+            return null;
         }
 
         return ['mailer' => $mailer, 'host' => null, 'port' => null];
