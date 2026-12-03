@@ -71,7 +71,9 @@ the chosen mailer the default while sending is active, and sets the sender. With
 
 **The panel always wins.** While its provider is incomplete the site falls back to `.env`, exactly as `mailer()`
 resolves it: with Brevo chosen (the default) `BREVO_API_KEY` comes first, then `MAIL_MAILER`; with SMTP chosen,
-`MAIL_MAILER`. `.env` counts as able to send when that mailer delivers: `smtp` with a `MAIL_HOST` (or `MAIL_URL`),
+`MAIL_MAILER`. `.env` counts as able to send when that mailer delivers: `smtp` with a `MAIL_HOST` (or `MAIL_URL`)
+other than Laravel's placeholder `127.0.0.1:2525` (what `config/mail.php` fills in without `MAIL_HOST`/`MAIL_PORT`,
+and `.env.example`'s values; a local server on a real port, such as `127.0.0.1:25`, counts),
 `brevo` with a key, or any other real transport (`sendmail`, `ses`, `failover`…); `log` and `array` never count.
 **The switch gates both**: a `.env` setup with «Activar envío de emails» off still sends no order, contact or
 connector email, and the screen says so. Only the host and port are shown (`server()`, `serverLabel()`); the `.env`
@@ -79,7 +81,8 @@ user, password and key never are. `apply()` keeps the `.env` values it overwrite
 screen still describes them when the panel replaces them.
 
 The sender (`fromAddress()`) is the panel's, else `MAIL_FROM_ADDRESS`; Laravel's placeholder `hello@example.com`
-counts as none. The Dashboard task «Configurar envío de email» is done when email is active and has a real sender,
+counts as none. The same goes for the name (`fromName()`): the panel's, else `MAIL_FROM_NAME` (which falls back to
+`APP_NAME`); Laravel's default «Laravel» counts as none. The Dashboard task «Configurar envío de email» is done when email is active and has a real sender,
 from either place.
 
 ## Test email and errors
@@ -87,7 +90,8 @@ from either place.
 «Enviar correo de prueba» sends with the **saved** settings through the chosen provider, or through the `.env`
 mailer while the panel is incomplete. On failure the panel shows
 the provider's real error (connection refused, authentication failed, certificate…) with any secret replaced by
-`[oculto]`. The last failure of any email (test, queued order email, contact notification) is kept with its date and
+`[oculto]` (`scrub()`: the panel's SMTP password and Brevo key, `BREVO_API_KEY`, `MAIL_PASSWORD`, and the user and
+password inside `MAIL_URL`, as written and decoded). The last failure of any email (test, queued order email, contact notification) is kept with its date and
 provider and shown on Admin > Email until an email goes out again. `php artisan mail:test` does the same from the
 console.
 

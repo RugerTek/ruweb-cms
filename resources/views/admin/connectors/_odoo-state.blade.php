@@ -106,7 +106,7 @@
         @if($rematch['paired'] && $rematch['counts']['without_reference'] > 0)
             <p class="text-xs text-amber-300" data-odoo-rematch-without-reference>{{ trans_choice('odoo.rematch_without_reference', $rematch['counts']['without_reference'], ['count' => $rematch['counts']['without_reference']]) }}</p>
         @endif
-        @error('rematch')<p class="text-red-400 text-xs" role="alert">{{ $message }}</p>@enderror
+        @error('rematch_action')<p class="text-red-400 text-xs" role="alert">{{ $message }}</p>@enderror
         @if($rematch['last'])
             <p class="text-xs text-gray-400" data-odoo-rematch-last>
                 {{ __('odoo.rematch_last', [

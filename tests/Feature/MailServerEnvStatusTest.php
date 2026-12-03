@@ -188,4 +188,49 @@ class MailServerEnvStatusTest extends TestCase
         $this->actingAs($this->admin)->get(route('admin.dashboard'))->assertOk()
             ->assertSee(__('admin.dashboard_task_email_description'));
     }
+
+    public function test_env_smtp_with_laravels_placeholder_host_is_not_a_setup(): void
+    {
+        // MAIL_MAILER=smtp without MAIL_HOST: config/mail.php fills in 127.0.0.1:2525 (also .env.example's values).
+        config(['mail.default' => 'smtp', 'mail.mailers.smtp.host' => '127.0.0.1', 'mail.mailers.smtp.port' => 2525, 'mail.ruweb_server' => null]);
+        $mail = app(MailSettings::class);
+        $this->assertNull($mail->server(), 'nothing listens there: every email would fail');
+        $this->assertNull($mail->source());
+
+        // A mail server on the same machine on a real port is a setup.
+        config(['mail.mailers.smtp.port' => 25]);
+        $this->assertSame(['mailer' => 'smtp', 'host' => '127.0.0.1', 'port' => 25], $mail->server());
+    }
+
+    public function test_errors_never_show_the_env_smtp_password_nor_the_credentials_of_mail_url(): void
+    {
+        $this->envSmtp();
+        $mail = app(MailSettings::class);
+        $scrubbed = $mail->scrub('535 Authentication failed for env-usuario@servidor.test with '.self::ENV_PASSWORD);
+        $this->assertStringNotContainsString(self::ENV_PASSWORD, $scrubbed);
+
+        config(['mail.mailers.smtp.url' => 'smtp://usuario-url:clave%2Burl-secreta@smtp.servidor.test:587']);
+        $scrubbed = $mail->scrub('Connection could not be established with smtp://usuario-url:clave%2Burl-secreta@smtp.servidor.test:587 (clave+url-secreta)');
+        $this->assertStringNotContainsString('clave%2Burl-secreta', $scrubbed);
+        $this->assertStringNotContainsString('clave+url-secreta', $scrubbed);
+        $this->assertStringNotContainsString('usuario-url:', $scrubbed);
+
+        $mail->recordError(new \RuntimeException('Failed with '.self::ENV_PASSWORD));
+        $this->assertStringNotContainsString(self::ENV_PASSWORD, $mail->lastError()['message']);
+    }
+
+    public function test_the_dashboard_task_does_not_take_laravels_placeholder_sender_name(): void
+    {
+        $this->envSmtp();
+        $this->save(['mail_enabled' => '1', 'mail_from_name' => '']);
+
+        // APP_NAME left as Laravel's default: MAIL_FROM_NAME falls back to it, and every email would say «Laravel».
+        config(['mail.from.name' => 'Laravel']);
+        $this->actingAs($this->admin)->get(route('admin.dashboard'))->assertOk()
+            ->assertSee(__('admin.dashboard_task_email_description'));
+
+        config(['mail.from.name' => 'Tienda Guaraní']);
+        $this->actingAs($this->admin)->get(route('admin.dashboard'))->assertOk()
+            ->assertDontSee(__('admin.dashboard_task_email_description'));
+    }
 }

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Events\Shop\OrderPlaced;
 use App\Mail\Shop\OrderPlacedCustomer;
 use App\Models\Locale;
+use App\Models\McpApiKey;
 use App\Models\Setting;
 use App\Models\User;
 use App\Support\SettingDefaults;
@@ -118,5 +119,26 @@ class AdminOrderLinkTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('url', null)
             ->assertJsonPath('message', __('order_link.unavailable'));
+    }
+
+    public function test_mcp_never_hands_out_the_link_and_the_exemption_is_documented(): void
+    {
+        $order = CheckoutFixtures::order();
+        $token = $order->plainAccessToken();
+        $this->withToken(McpApiKey::issue($this->admin, 'Orders', 'full', null));
+
+        $tools = $this->postJson('/mcp/rpc', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->assertOk()->json('result.tools.*.name');
+        $this->assertContains('orders_get', $tools);
+        $this->assertSame([], array_values(array_filter($tools, fn (string $name): bool => str_contains($name, 'link') && str_starts_with($name, 'orders_'))));
+        $read = $this->postJson('/mcp/rpc', ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => ['name' => 'orders_get', 'arguments' => ['order_id' => $order->id]]])->assertOk();
+        $this->assertStringNotContainsString($token, $read->getContent());
+        $this->assertStringNotContainsString((string) OrderPlacedCustomer::orderUrl($order), $read->getContent());
+
+        // AGENTS.md hard rule 11: a panel action without a tool says why in docs/operations/mcp.md.
+        $docs = (string) file_get_contents(base_path('docs/operations/mcp.md'));
+        $section = substr($docs, (int) strpos($docs, '### Orders and payments'));
+        $section = substr($section, 0, (int) strpos($section, "\n### ", 5));
+        $this->assertStringContainsString('«Copiar enlace del pedido»', $section);
+        $this->assertStringContainsString('no tool', substr($section, (int) strpos($section, '«Copiar enlace del pedido»'), 400));
     }
 }

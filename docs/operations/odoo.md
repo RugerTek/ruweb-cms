@@ -209,18 +209,21 @@ the **same database** under a new address, or a copy of it (staging and producti
 
 - **Saving another address or database** in «Conexión» while records are paired asks which one it is (the form shows
   the choice; without it nothing is saved): «Es otro Odoo: volver a emparejar» or «Es el mismo Odoo: conservar los
-  vínculos». A first connection, or a new user, key or transport, never asks.
+  vínculos». A first connection, or a new user, key or transport, never asks. With «Guardar y probar» the reminder to
+  check the feature settings of the new database comes with the test's result, ok or failed.
 - **«Volver a emparejar»** (section «Estado» of the detail, confirmed in a dialog that lists what is forgotten) does the
   same at any time, for example after choosing «conservar» by mistake.
 
-What it does (`OdooConnectionOperations::rematch()`, one transaction, holding the catalog run's lock so a run in
-progress cannot write old ids back; refused with «Se está sincronizando el catálogo» while one runs):
+What it does (`OdooConnectionOperations::rematch()`, one transaction, holding the catalog run's lock and the outbox's
+`OdooOutbox::LOCK`, which `odoo:send-outbox` holds while it sends each order or lead, so neither a run nor a send in
+progress can write old ids or customer links back; refused with «Se está sincronizando el catálogo o enviando un
+pedido» while either goes on, and a send waits for the rematch to finish):
 
 | Record | What happens |
 |---|---|
 | Product, variant and customer links | Deleted. The next runs pair products again by **internal reference** (`default_code` = `sku`, never by name) and customers by email, as on a first import |
-| Orders and leads already sent | Their outbox row is deleted: the order or the submission stays on the site, it is not sent again, and the order no longer offers «Abrir en Odoo» (it would open another record in the new Odoo) |
-| Orders and leads waiting or failed | Kept in the queue without their old Odoo id; when sent they are looked up by number in the new Odoo first |
+| Orders and leads already sent | Their outbox row stays `sent` without its Odoo id, marked `previous_database` (`warning`) and keeping its reference (`odoo_name`). They are **not sent again**, also when the order is queued once more (a bank transfer or cash order is queued when placed and again when the seller marks it paid). The order shows «Se envió a la base de Odoo anterior (S00042)» and no longer offers «Abrir en Odoo» (it would open another record in the new Odoo) |
+| Orders and leads waiting or failed | Kept in the queue without their old Odoo id; when sent they are looked up by number in the new Odoo first. The confirmation dialog does not count them as «enviados»: they are sent again |
 | Catalog | «Sincronizar todo»: every cursor back to the start, then the reconciliation |
 | Site products, orders, forms | **Never deleted**. Nothing is written in Odoo |
 

@@ -118,7 +118,8 @@ class OdooConnectorController extends Controller
         }
 
         if ($request->boolean('then_test')) {
-            return $this->testAndRedirect($request);
+            // The reminder of the rematch travels with the test's answer, ok or not.
+            return $this->testAndRedirect($request, $rematched ? __('odoo.rematch_done_tested') : null);
         }
 
         return $this->detail()->with('success', __($rematched ? 'odoo.rematch_done_connection' : 'odoo.connection_saved'));
@@ -200,13 +201,16 @@ class OdooConnectorController extends Controller
         return $this->detail('odoo-state')->with('success', trans_choice('odoo.retry_queued', $count, ['count' => $count]));
     }
 
-    /** «Volver a emparejar» (confirmed in the browser): forget the previous Odoo's ids and read the catalog again. */
+    /**
+     * «Volver a emparejar» (confirmed in the browser): forget the previous Odoo's ids and read the catalog again. Its
+     * error goes under `rematch_action`, shown next to the button only (`rematch` belongs to the connection form).
+     */
     public function rematch(Request $request): RedirectResponse
     {
         try {
             $this->connection->rematch($request->user());
         } catch (ValidationException $exception) {
-            return $this->detail('odoo-state')->withErrors($exception->errors());
+            return $this->detail('odoo-state')->withErrors(['rematch_action' => $exception->errors()['rematch'] ?? array_merge(...array_values($exception->errors()))]);
         }
 
         return $this->detail('odoo-state')->with('success', __('odoo.rematch_done'));
@@ -240,14 +244,18 @@ class OdooConnectorController extends Controller
         return implode(',', $ticked);
     }
 
-    private function testAndRedirect(Request $request): RedirectResponse
+    /** @param  string|null  $notice  what the save before the test did and the admin must still read (a rematch) */
+    private function testAndRedirect(Request $request, ?string $notice = null): RedirectResponse
     {
         $row = $this->connection->test($request->user());
         $redirect = $this->detail('odoo-test');
 
-        return $row->last_status === OdooSyncCursor::STATUS_OK
-            ? $redirect->with('success', __('odoo.test_ok'))
-            : $redirect->withErrors(['odoo_test' => __('odoo.test_failed')]);
+        if ($row->last_status === OdooSyncCursor::STATUS_OK) {
+            return $redirect->with('success', trim(__('odoo.test_ok').' '.$notice));
+        }
+        $redirect->withErrors(['odoo_test' => __('odoo.test_failed')]);
+
+        return $notice === null ? $redirect : $redirect->with('success', $notice);
     }
 
     private function detail(?string $fragment = null): RedirectResponse

@@ -98,7 +98,8 @@ final class OdooConnectionOperations
      *
      * @throws AuthorizationException when the actor is not an administrator
      * @throws ValidationException on an invalid setting, a URL that is not https or a malformed API key; (`rematch`)
-     *                             for another database with paired records and no $rematch, or while a catalog run goes
+     *                             for another database with paired records and no $rematch, or while a catalog run or
+     *                             a send to Odoo goes
      */
     public function saveConnection(User $actor, array $input, #[SensitiveParameter] string $apiKey = '', ?string $expectedRevision = null, ?bool $rematch = null): Connector
     {
@@ -115,7 +116,7 @@ final class OdooConnectionOperations
             throw ValidationException::withMessages(['rematch' => __('odoo.rematch_choose')]);
         }
         if ($otherDatabase && $rematch) {
-            return $this->withCatalogLock(fn () => $this->storeConnection($actor, $settings, $apiKey, $expectedRevision, rematch: true));
+            return $this->withOdooLocks(fn () => $this->storeConnection($actor, $settings, $apiKey, $expectedRevision, rematch: true));
         }
 
         return $this->storeConnection($actor, $settings, $apiKey, $expectedRevision, rematch: false);
@@ -145,31 +146,33 @@ final class OdooConnectionOperations
      * (forgetOdooIds()) and the whole catalog is read again: products pair again by internal reference
      * (OdooProductMapper), customers by email and orders by their number (OdooPartnerResolver, OdooOrderSender). No
      * product, order or contact form of the site is deleted, and nothing is written in Odoo. Refused while a catalog
-     * run is going (it would write ids of the previous Odoo back). Recorded as the connector's last rematch.
+     * run is going or an order or lead is being sent (either would write ids of the previous Odoo back). Recorded as
+     * the connector's last rematch.
      *
      * @param  string  $reason  `manual` (the button, MCP `odoo_rematch`) or `connection_changed` (saving another database)
      * @return array{products: int, customers: int, orders: int, leads: int, without_reference: int} what was forgotten
      *
      * @throws AuthorizationException when the actor is not an administrator
-     * @throws ValidationException (`rematch`) while a catalog run is going
+     * @throws ValidationException (`rematch`) while a catalog run is going or an order or lead is being sent
      */
     public function rematch(User $actor, string $reason = self::REMATCH_MANUAL): array
     {
         $this->authorize($actor);
 
-        return $this->withCatalogLock(fn () => DB::transaction(fn () => $this->forgetOdooIds($actor, $reason)));
+        return $this->withOdooLocks(fn () => DB::transaction(fn () => $this->forgetOdooIds($actor, $reason)));
     }
 
     /**
-     * What «Volver a emparejar» would forget: paired products, customers, orders and contact forms sent to Odoo, and the
-     * paired products without an internal reference (they cannot pair again: the next run brings them as new drafts).
+     * What «Volver a emparejar» would forget: paired products, customers, the orders and contact forms already sent to
+     * this Odoo (not sent again; the waiting or failed ones are sent again and are not counted), and the paired products
+     * without an internal reference (they cannot pair again: the next run brings them as new drafts).
      *
      * @return array{products: int, customers: int, orders: int, leads: int, without_reference: int}
      */
     public function rematchCounts(): array
     {
         $products = OdooLink::query()->where('odoo_model', OdooProductMapper::TEMPLATE)->where('local_type', OdooLink::LOCAL_PRODUCT)->whereNotNull('local_id')->select('local_id');
-        $sent = fn (string $kind): int => OdooOutboxEntry::query()->where('kind', $kind)->where(fn ($query) => $query->whereNotNull('odoo_id')->orWhere('status', OdooOutboxEntry::STATUS_SENT))->count();
+        $sent = fn (string $kind): int => OdooOutboxEntry::query()->where('kind', $kind)->where('status', OdooOutboxEntry::STATUS_SENT)->whereNotNull('odoo_id')->count();
         $hasReference = fn ($query) => $query->whereNotNull('sku')->where('sku', '!=', '');
 
         return [
@@ -183,11 +186,13 @@ final class OdooConnectionOperations
         ];
     }
 
-    /** Whether any record of the site is paired with an Odoo id (a link, or an order or lead sent to Odoo). */
+    /**
+     * Whether any record of the site is paired with an Odoo id (a link, or an order or lead with its Odoo record). Rows
+     * sent to a previous database (OdooOutbox::WARNING_PREVIOUS_DATABASE) no longer hold one.
+     */
     public function hasOdooIds(): bool
     {
-        return OdooLink::query()->exists()
-            || OdooOutboxEntry::query()->where(fn ($query) => $query->whereNotNull('odoo_id')->orWhere('status', OdooOutboxEntry::STATUS_SENT))->exists();
+        return OdooLink::query()->exists() || OdooOutboxEntry::query()->whereNotNull('odoo_id')->exists();
     }
 
     /**
@@ -260,9 +265,11 @@ final class OdooConnectionOperations
 
     /**
      * Forgets every id of the current Odoo (inside the caller's transaction): every OdooLink (products, variants,
-     * customers), the outbox rows already sent (the order or lead stays on the site; its record lives in the previous
-     * Odoo, and «Abrir en Odoo» would open another record in the new one) and the Odoo id of the rows still waiting
-     * or failed (sent again, they are looked up by number in the new Odoo first). Then «Sincronizar todo». Records it.
+     * customers) and the Odoo id of every outbox row. Rows already sent stay `sent` with the mark
+     * OdooOutbox::WARNING_PREVIOUS_DATABASE and their reference (`odoo_name`), so queueing the order again (a manual
+     * payment is queued when placed and when paid) never sends it to the new Odoo, and «Abrir en Odoo» is gone (it
+     * would open another record there). Rows still waiting or failed are sent again, looked up by number in the new
+     * Odoo first. Then «Sincronizar todo». Records it.
      *
      * @return array{products: int, customers: int, orders: int, leads: int, without_reference: int}
      */
@@ -270,8 +277,9 @@ final class OdooConnectionOperations
     {
         $counts = $this->rematchCounts();
         OdooLink::query()->delete();
-        OdooOutboxEntry::query()->where('status', OdooOutboxEntry::STATUS_SENT)->delete();
-        OdooOutboxEntry::query()->whereNotNull('odoo_id')->update(['odoo_model' => null, 'odoo_id' => null, 'odoo_name' => null, 'warning' => null]);
+        OdooOutboxEntry::query()->where('status', OdooOutboxEntry::STATUS_SENT)->whereNotNull('odoo_id')
+            ->update(['odoo_model' => null, 'odoo_id' => null, 'warning' => OdooOutbox::WARNING_PREVIOUS_DATABASE, 'updated_at' => now()]);
+        OdooOutboxEntry::query()->whereNotNull('odoo_id')->update(['odoo_model' => null, 'odoo_id' => null, 'odoo_name' => null, 'warning' => null, 'updated_at' => now()]);
         // Resolved here: building the sync builds the OdooClient (no call to Odoo is made).
         app(OdooCatalogSync::class)->requestFull();
 
@@ -289,26 +297,35 @@ final class OdooConnectionOperations
     }
 
     /**
-     * Runs $callback holding the catalog run's lock (OdooCatalogSync::LOCK, as `odoo:sync-catalog`), so a run going on
-     * cannot write links of the previous Odoo back after they were forgotten.
+     * Runs $callback holding the catalog run's lock (OdooCatalogSync::LOCK, as `odoo:sync-catalog`) and the outbox's
+     * (OdooOutbox::LOCK, held by `odoo:send-outbox` while it sends one row), so neither a catalog run nor an order or
+     * lead being sent can write ids or links of the previous Odoo back after they were forgotten.
      *
      * @template T
      *
      * @param  \Closure(): T  $callback
      * @return T
      *
-     * @throws ValidationException (`rematch`) while a catalog run holds the lock
+     * @throws ValidationException (`rematch`) while a catalog run or a send holds its lock
      */
-    private function withCatalogLock(\Closure $callback): mixed
+    private function withOdooLocks(\Closure $callback): mixed
     {
-        $lock = Cache::lock(OdooCatalogSync::LOCK, 60);
-        if (! $lock->get()) {
+        $catalog = Cache::lock(OdooCatalogSync::LOCK, 60);
+        if (! $catalog->get()) {
             throw ValidationException::withMessages(['rematch' => __('odoo.rematch_busy')]);
         }
         try {
-            return $callback();
+            $outbox = Cache::lock(OdooOutbox::LOCK, 60);
+            if (! $outbox->get()) {
+                throw ValidationException::withMessages(['rematch' => __('odoo.rematch_busy')]);
+            }
+            try {
+                return $callback();
+            } finally {
+                $outbox->release();
+            }
         } finally {
-            $lock->release();
+            $catalog->release();
         }
     }
 

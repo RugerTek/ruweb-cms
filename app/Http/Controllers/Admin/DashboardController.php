@@ -57,7 +57,7 @@ class DashboardController extends Controller
         // Admin > Email or the server's .env (MailSettings::source()): on, complete and with a real sender.
         $mailConfigured = app(MailSettings::class)->active()
             && app(MailSettings::class)->fromAddress() !== null
-            && filled(Setting::get('mail_from_name') ?: config('mail.from.name'));
+            && app(MailSettings::class)->fromName() !== null;
         $serverProtocol = strtoupper((string) $request->server('SERVER_PROTOCOL', ''));
         $http2Enabled = str_contains($serverProtocol, 'HTTP/2');
 

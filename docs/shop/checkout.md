@@ -192,6 +192,7 @@ the catalog is on. The page never contains the token: the button asks `admin.ord
 `Cache-Control: no-store`, `App\Http\Controllers\Admin\OrderLinkController`, logged with the order and user ids) and
 copies it, or shows it selected for a manual copy when the browser refuses the clipboard. An order whose encrypted
 token cannot be read (another `APP_KEY`) keeps the button disabled with the reason; the customer's link still works.
+There is no MCP tool for it, on purpose: see the exemption in [mcp.md](../operations/mcp.md#orders-and-payments).
 
 ## Scheduled clean-up
 

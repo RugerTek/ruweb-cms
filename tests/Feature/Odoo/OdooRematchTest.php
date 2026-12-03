@@ -16,10 +16,12 @@ use App\Models\Product;
 use App\Models\User;
 use App\Services\Connectors\Odoo\OdooConnectionOperations;
 use App\Services\Odoo\Catalog\OdooCatalogSync;
+use App\Services\Odoo\Outbox\OdooOutbox;
 use App\Support\SiteUrl;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
@@ -83,10 +85,14 @@ class OdooRematchTest extends TestCase
 
         $counts = $this->operations()->rematch($this->admin);
 
-        $this->assertSame(['products' => 3, 'customers' => 1, 'orders' => 2, 'leads' => 1, 'without_reference' => 0], $counts);
+        // Only what was really sent counts as «not sent again»: the failed order with an Odoo id is sent again.
+        $this->assertSame(['products' => 3, 'customers' => 1, 'orders' => 1, 'leads' => 1, 'without_reference' => 0], $counts);
         $this->assertSame(0, OdooLink::query()->count(), 'every id of the previous Odoo is forgotten');
-        $this->assertNull(OdooOutboxEntry::query()->find($sent->id), 'a sent order forgets its record in the previous Odoo');
-        $this->assertNull(OdooOutboxEntry::query()->find($lead->id));
+        foreach ([$sent, $lead] as $entry) {
+            $entry->refresh();
+            $this->assertSame([OdooOutboxEntry::STATUS_SENT, null, null, OdooOutbox::WARNING_PREVIOUS_DATABASE], [$entry->status, $entry->odoo_model, $entry->odoo_id, $entry->warning], 'a sent record stays sent, without its id in the previous Odoo');
+        }
+        $this->assertFalse($this->operations()->hasOdooIds(), 'nothing is paired with the previous Odoo any more');
         $failed->refresh();
         $this->assertSame([OdooOutboxEntry::STATUS_FAILED, null, null, null], [$failed->status, $failed->odoo_model, $failed->odoo_id, $failed->odoo_name]);
         $this->assertNotNull(Order::query()->find($order->id), 'orders of the site are never deleted');
@@ -182,7 +188,7 @@ class OdooRematchTest extends TestCase
         $this->previousOdoo();
 
         $this->detail()->assertOk()->assertSee('data-odoo-rematch', false)
-            ->assertSee(__('odoo.rematch_confirm', ['products' => 3, 'customers' => 1, 'orders' => 2, 'leads' => 1]), false)
+            ->assertSee(__('odoo.rematch_confirm', ['products' => 3, 'customers' => 1, 'orders' => 1, 'leads' => 1]), false)
             ->assertSee('name="rematch" value="rematch"', false)->assertSee('name="rematch" value="keep"', false);
 
         $editor = User::factory()->create(['role' => 'editor']);
@@ -223,6 +229,84 @@ class OdooRematchTest extends TestCase
         $this->rpc('odoo_rematch', ['confirm' => true])->assertOk()->assertJsonPath('error.code', -32003);
     }
 
+    public function test_orders_sent_to_the_previous_odoo_are_not_sent_again_to_the_new_one(): void
+    {
+        $this->enableOrders();
+        [$order, $sent] = $this->previousOdoo();
+        $this->operations()->rematch($this->admin);
+
+        // A bank transfer is queued when placed and again when the seller marks it paid: the second event comes now.
+        $this->assertSame($sent->id, $this->outbox()->queueOrder($order)?->id, 'the order already went to Odoo');
+        $this->assertSame(['sent' => 0, 'retrying' => 0, 'failed' => 0], $this->outbox()->run());
+        $this->assertSame([], $this->odoo->created('sale.order'), 'nothing created in the new Odoo');
+
+        // The order says where it went, without «Abrir en Odoo» (that id belongs to the previous database).
+        $this->actingAs($this->admin)->get(route('admin.orders.show', $order))->assertOk()
+            ->assertSee(__('odoo_outbox.warning_previous_database', ['name' => 'S00042']))
+            ->assertDontSee(__('odoo_outbox.open_in_odoo'));
+
+        // A later rematch counts nothing of it again.
+        $this->assertSame(0, $this->operations()->rematchCounts()['orders']);
+    }
+
+    public function test_rematch_waits_for_an_order_being_sent_and_a_send_waits_for_the_rematch(): void
+    {
+        $this->enableOrders();
+        $this->previousOdoo();
+        $pending = OdooOutboxEntry::query()->create(['kind' => 'order', 'local_id' => 500, 'reference' => 'ORD-2026-000500']);
+
+        // A send in progress (odoo:send-outbox holds the lock while it talks to Odoo): the rematch is refused.
+        $lock = Cache::lock(OdooOutbox::LOCK, 60);
+        $this->assertTrue($lock->get());
+        try {
+            $this->operations()->rematch($this->admin);
+            $this->fail('the order being sent would save the id of the previous Odoo after the rematch');
+        } catch (ValidationException $exception) {
+            $this->assertSame([__('odoo.rematch_busy')], $exception->errors()['rematch']);
+        }
+        $this->assertSame(12, OdooLink::query()->count(), 'nothing forgotten');
+
+        // The other way round: while the rematch holds the lock, the outbox sends nothing and the row stays pending.
+        $calls = count($this->odoo->calls());
+        try {
+            $this->assertNull($this->outbox()->send($pending));
+            $this->assertSame([OdooOutboxEntry::STATUS_PENDING, 0], [$pending->fresh()->status, $pending->fresh()->attempts]);
+            $this->assertCount($calls, $this->odoo->calls(), 'nothing asked to Odoo');
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function test_the_rematch_error_of_the_button_shows_once_in_estado(): void
+    {
+        $this->previousOdoo();
+        $lock = Cache::lock(OdooCatalogSync::LOCK, 60);
+        $this->assertTrue($lock->get());
+        try {
+            $this->actingAs($this->admin)->post(route('admin.connectors.odoo.rematch'))
+                ->assertRedirect(route('admin.connectors.show', ['connector' => 'odoo']).'#odoo-state');
+        } finally {
+            $lock->release();
+        }
+
+        // Besides the page's error summary, once: next to the button, not in the connection form too.
+        $html = $this->detail()->assertOk()->getContent();
+        $this->assertSame(1, substr_count($html, '<p class="text-red-400 text-xs" role="alert">'.e(__('odoo.rematch_busy')).'</p>'));
+    }
+
+    public function test_save_and_test_with_a_rematch_still_reminds_to_check_the_features(): void
+    {
+        $this->previousOdoo();
+        Http::fake(['*' => Http::failedConnection('cURL error 7: Failed to connect')]);
+
+        // «Guardar y probar» redirects to the test: the reminder of the rematch travels with it, test ok or not.
+        $this->saveConnection(['url' => 'https://otra.odoo.com', 'database' => 'otra-main-1', 'rematch' => 'rematch', 'then_test' => '1'])
+            ->assertRedirect(route('admin.connectors.show', ['connector' => 'odoo']).'#odoo-test')
+            ->assertSessionHasErrors('odoo_test')
+            ->assertSessionHas('success', __('odoo.rematch_done_tested'));
+        $this->assertSame(0, OdooLink::query()->count());
+    }
+
     /**
      * The catalog imported from the current fake Odoo, then every link moved to ids of a «previous» Odoo, a customer
      * link, an order sent there, a failed one that got an Odoo id and a sent lead.
@@ -241,6 +325,18 @@ class OdooRematchTest extends TestCase
         $this->assertSame(12, OdooLink::query()->count());
 
         return [$order, $sent, $failed, $lead];
+    }
+
+    private function enableOrders(): void
+    {
+        $connector = Connector::query()->where('key', OdooConnector::KEY)->firstOrFail();
+        $connector->settings_json = ['orders_enabled' => true] + (array) $connector->settings_json;
+        $connector->save();
+    }
+
+    private function outbox(): OdooOutbox
+    {
+        return app(OdooOutbox::class);
     }
 
     private function operations(): OdooConnectionOperations

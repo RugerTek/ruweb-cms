@@ -46,6 +46,15 @@ final class MailSettings
     /** Laravel's placeholder sender (config/mail.php): a site still using it has no real sender. */
     private const PLACEHOLDER_FROM = 'hello@example.com';
 
+    /** Laravel's default APP_NAME, which MAIL_FROM_NAME falls back to: not a real sender name either. */
+    private const PLACEHOLDER_FROM_NAME = 'Laravel';
+
+    /**
+     * The SMTP server config/mail.php fills in without MAIL_HOST/MAIL_PORT (also .env.example's values): nothing
+     * listens there, so it never counts as «configured on the server». A local server on a real port does.
+     */
+    private const PLACEHOLDER_SMTP = ['127.0.0.1', 2525];
+
     /** Config key where apply() keeps the .env values it overwrites, so the screen can still describe them. */
     private const SERVER_SNAPSHOT = 'mail.ruweb_server';
 
@@ -93,7 +102,8 @@ final class MailSettings
     /**
      * What the deployment's .env sends with when the panel provider is incomplete, as mailer() resolves it: with Brevo
      * chosen (the default) BREVO_API_KEY comes first, otherwise MAIL_MAILER. Null when .env cannot deliver (log,
-     * array, SMTP without a host, Brevo without a key). Host and port only; never a user, password or key.
+     * array, SMTP without a host or with Laravel's placeholder 127.0.0.1:2525, Brevo without a key). Host and port
+     * only; never a user, password or key.
      *
      * @return array{mailer: string, host: string|null, port: int|null}|null
      */
@@ -108,7 +118,9 @@ final class MailSettings
             return null;
         }
         if ($mailer === self::PROVIDER_SMTP) {
-            return $env['smtp_host'] !== '' ? ['mailer' => $mailer, 'host' => $env['smtp_host'], 'port' => $env['smtp_port']] : null;
+            $placeholder = [$env['smtp_host'], $env['smtp_port']] === self::PLACEHOLDER_SMTP;
+
+            return $env['smtp_host'] !== '' && ! $placeholder ? ['mailer' => $mailer, 'host' => $env['smtp_host'], 'port' => $env['smtp_port']] : null;
         }
         if ($mailer === self::PROVIDER_BREVO) {
             return $env['brevo_key'] ? ['mailer' => $mailer, 'host' => null, 'port' => null] : null;
@@ -142,6 +154,20 @@ final class MailSettings
         }
 
         return $address !== '' && strcasecmp($address, self::PLACEHOLDER_FROM) !== 0 ? $address : null;
+    }
+
+    /**
+     * Sender name of every email: the panel's, else MAIL_FROM_NAME (which falls back to APP_NAME). Null while neither
+     * is set or it is still Laravel's default «Laravel».
+     */
+    public function fromName(): ?string
+    {
+        $name = trim((string) Setting::get('mail_from_name'));
+        if ($name === '') {
+            $name = trim((string) config('mail.from.name'));
+        }
+
+        return $name !== '' && strcasecmp($name, self::PLACEHOLDER_FROM_NAME) !== 0 ? $name : null;
     }
 
     /** Email goes out: switched on and complete. When false, customers and administrators get no email at all. */
@@ -283,16 +309,45 @@ final class MailSettings
         return is_array($error) && isset($error['message'], $error['at']) ? $error + ['provider' => $this->provider()] : null;
     }
 
-    /** Remove the configured secrets from a message (some servers echo credentials back) and shorten it. */
+    /**
+     * Remove the configured secrets from a message (some servers echo credentials back) and shorten it: the panel's
+     * SMTP password and Brevo key, BREVO_API_KEY, MAIL_PASSWORD and the user and password inside MAIL_URL (as written
+     * and decoded).
+     */
     public function scrub(string $message): string
     {
-        foreach ([(string) $this->setting('smtp_password'), $this->brevoKey()] as $secret) {
+        foreach ($this->secrets() as $secret) {
             if (strlen($secret) >= 4) {
                 $message = str_replace($secret, '[oculto]', $message);
             }
         }
 
         return mb_substr(trim($message), 0, self::ERROR_MAX);
+    }
+
+    /**
+     * Every mail secret a delivery error could echo, longest first (so a password inside the URL is hidden whole).
+     *
+     * @return list<string>
+     */
+    private function secrets(): array
+    {
+        $secrets = [(string) $this->setting('smtp_password'), $this->brevoKey(), (string) config('mail.mailers.smtp.password')];
+        $url = (string) config('mail.mailers.smtp.url');
+        $parts = $url !== '' ? parse_url($url) : false;
+        if (is_array($parts)) {
+            foreach (['user', 'pass'] as $part) {
+                $value = (string) ($parts[$part] ?? '');
+                array_push($secrets, $value, rawurldecode($value));
+            }
+            if (isset($parts['user']) || isset($parts['pass'])) {
+                $secrets[] = $url;
+            }
+        }
+        $secrets = array_values(array_unique(array_filter($secrets, fn (string $secret): bool => $secret !== '')));
+        usort($secrets, fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+
+        return $secrets;
     }
 
     /**
