@@ -286,7 +286,7 @@ class AmibaChatConnectorTest extends TestCase
 
         $before = $data($rpc('connectors_get', ['connector' => 'amiba_chat']))['data'];
         $this->assertSame(['needs_action', false, false, 'amiba_handle'], [$before['status'], $before['enabled'], $before['is_feed'], $before['requirements'][0]['key']]);
-        $this->assertSame(['handle', 'hide_on_checkout'], $before['setting_keys']);
+        $this->assertSame(['handle', 'hide_on_checkout', 'products_search'], $before['setting_keys']);
         $this->assertSame([null, false, self::LOADER, 'http://localhost:8000'], [$before['amiba_chat']['handle'], $before['amiba_chat']['on_public_pages'], $before['amiba_chat']['loader_url'], $before['amiba_chat']['site_origin']]);
 
         // A bad code is refused and nothing is saved.

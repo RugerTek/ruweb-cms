@@ -74,7 +74,7 @@ class ToolRegistry
                 'enabled' => ['type' => 'boolean'],
                 'settings' => ['type' => 'object', 'description' => 'Partial settings, e.g. {"brand": "Acme", "condition": "new"}; see setting_keys in connectors_get.'],
             ], ['connector', 'expected_revision']),
-            $tool('rotate_token', 'Regenerate the secret feed URL: the previous one stops working at once and the new one must be pasted again in the platform (from the admin panel). Answers only rotated_at and the new revision. Full credential scope; requires the current revision.', $key + $revision, ['connector', 'expected_revision']),
+            $tool('rotate_token', 'Regenerate the secret feed URL (or, for amiba_chat, the key of its product search): the previous one stops working at once and the new one must be pasted again in the platform (from the admin panel). Answers only rotated_at and the new revision. Full credential scope; requires the current revision.', $key + $revision, ['connector', 'expected_revision']),
         ];
     }
 

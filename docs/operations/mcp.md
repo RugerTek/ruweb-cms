@@ -232,8 +232,9 @@ through `App\Services\Connectors\ConnectorOperations`, the operation the panel u
   connector on or off, in one transaction: a stale revision is `-32009` and an activation refused by an unmet
   requirement is `-32602`, with nothing saved. Deactivating keeps settings and the URL.
 - `connectors_rotate_token {connector, expected_revision}` makes the previous URL stop working at once and answers
-  only `rotated_at` and the new `revision`. Connectors without a feed (`bancard`, `meta_pixel`, `amiba_chat`) have no token: it
-  and `connectors_preview` answer `-32602` (REST: 404).
+  only `rotated_at` and the new `revision`. For `amiba_chat` it rotates the key of its product search (answers
+  `key_location` instead of `feed_url_location`). Connectors without a token (`bancard`, `meta_pixel`, `odoo`) answer
+  `-32602` (REST: 404); `connectors_preview` answers that for every connector without a feed, `amiba_chat` included.
 - `meta` also returns `meta_connection` in `connectors_list` and `connectors_get`
   ([connectors.md](connectors.md#connect-with-facebook-v2)): `mode` (`manual` or `connected`), `connected`,
   `needs_reconnect`, `business_id`, `catalog` (`id`, `name`), `product_feed_id`, `connected_at`, `token_ends_in` (last
@@ -250,7 +251,15 @@ through `App\Services\Connectors\ConnectorOperations`, the operation the panel u
   page), `on_public_pages`, `hide_on_checkout`, `loader_url`, `site_origin` (the exact line to add to the widget's
   allowed origins in Amiba), `allowed_origin_hint` and `test_location`. `connectors_update` accepts the handle alone or
   the snippet pasted from Amiba (only the handle is kept; anything else is `-32602`). The test against Amiba's API runs
-  only in the panel.
+  only in the panel. The `products_search` setting switches the product search an Amiba function calls
+  ([connectors.md](connectors.md#amiba-product-search)); the block's `products_search` reports `enabled`, `answering`
+  (a request with the key gets products now), `state` (`answering`, `connector_off`, `products_search_off`,
+  `shop_off`), `url` (with `{{parameters.consulta}}`), `method`, `key_header` (`X-Ruweb-Key`), `key_location` and
+  `amiba_function` (`name`, `description`, `parameter`, `parameter_description`, `agent_instructions`: the texts the
+  panel suggests). **The key is never returned**; `connectors_rotate_token` rotates it. «Mostrar clave» and «Probar
+  búsqueda» are panel actions with no tool, on purpose (exemption to the rule of [mcp-surface.md](mcp-surface.md)):
+  the first hands out the secret, which MCP never returns, like the feed URL; the second only previews public catalog
+  data that `products_list`/`products_get` already read.
 - `odoo` ([odoo.md](odoo.md#mcp)) has an `odoo_status` block in `connectors_list` and `connectors_get`: `enabled`,
   `connected`, `tested_at`, `version`, `transport`, `modules`, `language` (Odoo code the catalog is read in, or null),
   `features` (per feature `enabled`, `available`, `missing_modules`), `catalog` (`status`, `last_run_at`, `last_success_at`, `requested`, `progress`, `counts`,
