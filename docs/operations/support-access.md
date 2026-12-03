@@ -285,6 +285,26 @@ password of an account, and whatever support creates says who created it.
   change the email (the address that receives reset links): `UpdateUserRequest` refuses both. Instead, «Enviar enlace
   para cambiar la contraseña» (`POST /admin/users/{user}/password-reset`, any administrator) sends the standard reset
   link to the user's current email.
+- **Custom code** (`can_manage_custom_code`) is granted only from a `desarrollo` session: for `operacion` and
+  `gerencia` the checkbox is hidden and both requests answer `prohibited`.
+
+## Sensitive Actions
+
+Some support actions touch access to the site: a user created, the administrator role or custom code granted, the
+email settings changed (provider, server, key, sender) and a password reset link sent. An operator could use them to
+keep an account whose password they know: an administrator created with an address of their own, or the site's email
+pointed at their own server before a reset link. The client is not technical and is not asked to do anything about
+it; RügerTek keeps the check (`App\Services\SupportAccess\SupportSensitiveActions`):
+
+- Each one is kept on the request's record (`support_audit.actions`: names, emails and setting names, never a value
+  or a secret) and read in plain words in the [client notice](#client-notice), under «Lo que hizo soporte:», e.g.
+  «Creó el usuario Laura (laura@cliente.com.py), con rol de administrador.» Up to 5 lines, then «Y N cosas más en
+  Actividad de soporte». The same tone as the rest of the notice: a service record, not an alarm.
+- Each one is mailed at once to `RUWEB_SUPPORT_ALERT_EMAIL` (RügerTek's address; empty: nothing is mailed):
+  site, operator, action, who it affected, when and the session's reason (`App\Mail\SupportActionAlert`, always in
+  Spanish). A change to the email settings is mailed **before** it is saved, with the settings in use, so pointing the
+  site at another server cannot hide its own alert. A failed alert never blocks the action: it is logged.
+- Only changes count: saving the email screen with the same values, or editing a name, is not an action.
 
 ## Support Sessions
 

@@ -45,6 +45,7 @@ class SupportActivityRecorder
             'subject_id' => $id,
             'subject_label' => $label,
             'changed_fields' => $write ? $this->fieldNames($request) : null,
+            'actions' => $request->attributes->get(SupportSensitiveActions::ATTRIBUTE) ?: null,
             'status' => $status,
         ]);
     }

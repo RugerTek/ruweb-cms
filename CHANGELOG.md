@@ -6,6 +6,12 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
 - Regla práctica: **MINOR** para features/cambios funcionales, **PATCH** para fixes/docs/ajustes menores.
 - Nota: el commit raíz `4c90c74` sólo creó `.gitignore`/`README` (scaffolding), por eso no se considera un “release” funcional.
 
+## 1.9.0 - 2026-12-03
+
+- **Lo delicado que hace soporte se ve y le llega a RügerTek** (decisión del 3-dic en `docs/decisiones.md`): crear un usuario, darle rol de administrador o el permiso de código personalizado, cambiar la configuración de correo y mandar un enlace para cambiar la contraseña quedan en `support_audit.actions` (nombres, correos y nombres de ajustes, nunca valores) y se leen en palabras en el aviso del inicio del cliente («Lo que hizo soporte: Creó el usuario Laura (laura@…)»), sin pedirle nada al cliente. Cada una se manda al momento a `RUWEB_SUPPORT_ALERT_EMAIL` (vacío: no se manda); el cambio de correo se avisa antes de guardarse, con la configuración vieja. Si el correo falla, la acción sigue y queda en el log.
+- En modo soporte solo una sesión `desarrollo` puede dar el permiso de código personalizado: para `operacion` y `gerencia` la casilla no aparece y el pedido se rechaza (revisión de seguridad final, A1).
+- Migración `support_audit.actions`.
+
 ## 1.8.1 - 2026-12-03
 
 - Revisión de Claude Ship sobre la 1.8.0: el permiso de código personalizado sale del rol de cada sesión de soporte (antes quedaba en la cuenta compartida del operador y un pase de Desarrollo se lo daba a una sesión de Operación); restaurar una copia que trae usuarios cierra las sesiones de soporte abiertas (`end_reason = restored`); un restaurar rechazado a Operación o Desarrollo se lee «no disponible en modo soporte»; el rol `gerencia` tiene su nombre en Actividad de soporte; la ayuda de `support:issue-pass` lista `gerencia`.
