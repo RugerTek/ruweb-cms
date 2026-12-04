@@ -157,6 +157,31 @@ location / {
 
 PHP requests should be forwarded to the correct PHP-FPM socket or port for the installed runtime.
 
+Uploaded media (`/storage/`) must never run as PHP and should not open as a page. Use `^~` so the
+`\.php$` regex location cannot win, refuse page and script types, send `nosniff`, and sandbox SVG
+files opened directly (inside `<img>` an SVG never runs scripts):
+
+```nginx
+location ^~ /storage/ {
+    add_header X-Content-Type-Options "nosniff" always;
+
+    location ~* \.(php\d?|phtml|phar|html?|xhtml|shtml|xml|xsl|xslt|js|mjs)$ {
+        return 404;
+    }
+
+    location ~* \.svg$ {
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" always;
+        try_files $uri =404;
+    }
+
+    try_files $uri =404;
+}
+```
+
+The app itself adds `nosniff`, `Referrer-Policy`, HSTS (over HTTPS) and a minimal CSP to every PHP
+response (`App\Http\Middleware\SecurityHeaders`).
+
 ## 7. Enable HTTPS
 
 Use the team's preferred certificate workflow, such as:
