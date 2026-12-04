@@ -56,10 +56,12 @@ return [
     'api_unavailable' => 'La búsqueda de productos tuvo un problema momentáneo. No inventes productos, precios ni stock: probá de nuevo en un rato u ofrecé el link de la web.',
     'api_no_results' => 'No hay productos que coincidan con «:query». No inventes productos: ofrecé el catálogo completo (more_url) o pedí otras palabras.',
     'api_note' => 'Precios y stock al momento de la consulta. No inventes productos, precios ni stock: usá solo estos datos. Para comprar o ver más, compartí el link (url).',
+    'api_note_latest' => 'La consulta no tenía palabras para buscar: estos son los productos más recientes del catálogo, no coincidencias. Si el cliente busca algo puntual, pedile otras palabras. Precios y stock al momento de la consulta. No inventes productos, precios ni stock: usá solo estos datos. Para comprar o ver más, compartí el link (url).',
     'api_price_on_request' => 'Consultar precio',
     'api_price_from' => 'desde :price',
     'api_in_stock' => 'Hay stock',
     'api_out_of_stock' => 'Sin stock',
+    'api_variant_before' => ':variant (antes :price)',
     'api_variant_out_of_stock' => ':variant (sin stock)',
     'api_more_variants' => 'y :count opciones más',
 

@@ -560,17 +560,21 @@ URL, headers split on `:` keeping the last piece, a 60 s timeout, retries only o
   and unrendered `{{…}}` placeholders are dropped, blanks collapsed, and the text cut to 100 characters. Emojis, quotes,
   a lone `%`, SQL or `q[]=` never produce an error.
 - **Search** (`AmibaProductSearch::search()`): live products of the base language only (`published()`, like the
-  catalog feed), grouped by product. Words are folded to lowercase ASCII, stopwords dropped (`de`, `venden`,
+  catalog feed), grouped by product. Words are folded to lowercase ASCII, stopwords dropped (`de`, `no`, `venden`,
   `precio`…) and plural endings removed; a product matches a word in its title, excerpt, a variant name, a brand or a
-  category, without case or accents (SQL prefilter with vowels and `n` as `_` wildcards over the newest 300 rows, then
-  exact folded matching in PHP). Ranked by matched words, then field (title first), then newest. No searchable word
-  (empty `q`) returns the newest products. At most 10.
+  category, without case or accents (SQL prefilter with vowels and `n` as `_` wildcards, then exact folded matching in
+  PHP over every prefiltered row, newest id first in chunks of 200, up to 5000 rows in a huge catalog; a short word
+  such as `anana` lets almost every row through, so no smaller cap may come before the exact match). Ranked by
+  matched words, then field (title first), then newest. No searchable word (empty `q`, or only stopwords, emojis or
+  single characters) returns the newest products, with a `note` that says they are the newest, not matches. At most 10.
 - **Answer** (`application/json`, unescaped Unicode): `status` (`ok` or `no_results`), `site`, `query` (the cleaned
-  text), `total`, `products` and `more_url` (the public catalog with `?q=`), plus `note` (prices as of now, do not make
-  anything up) or, without results, `message`. Each product: `name`, `price` (integer or `null`), `currency`,
-  `price_text` (`Gs. 85.000`, `desde Gs. 85.000` when variants differ, `Consultar precio` without a price),
-  `before_price_text` (the compare-at price on sale, else `null`), `available`, `stock_text` (`Hay stock`/`Sin stock`),
-  `variants` (`Chica - Gs. 85.000`, `(sin stock)` appended, at most 10 then «y N opciones más»), `summary` (plain
+  text), `total`, `products` and `more_url` (the public catalog, with `?q=` only when the catalog's own search, the
+  text as typed in the title or excerpt, finds something: otherwise the link would open an empty search page), plus
+  `note` (prices as of now, do not make anything up) or, without results, `message`. Each product: `name`, `price`
+  (integer or `null`), `currency`, `price_text` (`Gs. 85.000`, `desde Gs. 85.000` when variants differ, `Consultar
+  precio` without a price), `before_price_text` (the compare-at price on sale, else `null`; with variants, the cheapest
+  variant's), `available`, `stock_text` (`Hay stock`/`Sin stock`), `variants` (`Chica - Gs. 85.000`, `(antes
+  Gs. 100.000)` on sale and `(sin stock)` appended, at most 10 then «y N opciones más»), `summary` (plain
   excerpt or description, ≤ 200 characters), `url` and `image` (featured image), absolute on `SiteUrl::origin()`.
   Availability follows the feed: untracked stock or backorders allowed = available; otherwise stock above zero. Never
   the quantity, the SKU, customers, orders or drafts. `Cache-Control: private, max-age=60`, `X-Robots-Tag: noindex`.
@@ -578,7 +582,8 @@ URL, headers split on `:` keeping the last piece, a 60 s timeout, retries only o
   not to make products, prices or stock up (`amiba_chat.api_*`): missing or wrong key, connector off or never activated
   → 404 `not_found` (confirms nothing); switch off → 403 `products_search_off`; product catalog off → 200 `shop_off`
   (with the right key there is nothing to hide, and a 200 reads as data, not as a failure to retry); over the limit →
-  429 `rate_limited` with `Retry-After`; an unexpected error → 503 `unavailable` (reported), never a 500 page.
+  429 `rate_limited` with `Retry-After`; an unexpected error, the key lookup and the limiter included → 503
+  `unavailable` (reported), never a 500 page.
 - **Limits**: `cms.amiba_chat.products_per_minute` per site with the right key (every Amiba conversation comes from the
   same Azure addresses, so not per IP) and `cms.amiba_chat.products_invalid_key_per_minute` per IP for wrong keys.
 - **Panel** (section «Que el bot conozca tus productos»): with the catalog off, only the button to turn it on; the

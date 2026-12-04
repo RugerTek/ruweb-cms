@@ -12,8 +12,10 @@ use App\Models\Taxonomy;
 use App\Models\User;
 use App\Services\Connectors\ConnectorOperations;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
+use RuntimeException;
 use Tests\TestCase;
 
 /**
@@ -179,6 +181,14 @@ class AmibaProductSearchTest extends TestCase
         $this->assertSame([200000, 'Gs. 200.000', 'Gs. 250.000', true], [$byName['Maceta en oferta']['price'], $byName['Maceta en oferta']['price_text'], $byName['Maceta en oferta']['before_price_text'], $byName['Maceta en oferta']['available']]);
         $this->assertTrue($byName['Maceta por encargo']['available']);
         $this->assertNull($byName['Maceta sin precio']['image']);
+
+        // With variants, the previous price is the cheapest variant's, and each variant on sale says so.
+        $sale = $this->product(['title' => 'Helecho en oferta', 'slug' => 'helecho-oferta', 'has_variants' => true]);
+        $sale->variants()->create(['name' => 'Chico', 'price_amount' => 85000, 'compare_at_price_amount' => 100000, 'order' => 1]);
+        $sale->variants()->create(['name' => 'Grande', 'price_amount' => 150000, 'order' => 2]);
+        $onSale = $this->ask('q=helecho')->assertOk()->json('products.0');
+        $this->assertSame(['desde Gs. 85.000', 'Gs. 100.000'], [$onSale['price_text'], $onSale['before_price_text']]);
+        $this->assertSame(['Chico - Gs. 85.000 (antes Gs. 100.000)', 'Grande - Gs. 150.000'], $onSale['variants']);
     }
 
     public function test_the_limit_is_five_by_default_and_ten_at_most(): void
@@ -223,8 +233,30 @@ class AmibaProductSearchTest extends TestCase
 
         $none = $this->ask('q=bicicleta')->assertOk();
         $this->assertSame(['no_results', [], 0], [$none->json('status'), $none->json('products'), $none->json('total')]);
-        $this->assertSame('http://localhost:8000/productos?q=bicicleta', $none->json('more_url'));
+        // Without results, more_url is the whole catalog, not an empty search page.
+        $this->assertSame('http://localhost:8000/productos', $none->json('more_url'));
         $this->assertStringContainsString('No inventes', (string) $none->json('message'));
+
+        // The catalog's own search looks for the text as typed: `?q=` only when it finds something there.
+        $this->assertSame('http://localhost:8000/productos?q=jab%C3%B3n', $this->ask('q=jab%C3%B3n')->json('more_url'));
+        $this->assertSame('http://localhost:8000/productos', $this->ask('q=plantas')->json('more_url'));
+    }
+
+    /** A short word lets almost every row through the SQL prefilter: an old product is still found behind newer ones. */
+    public function test_an_old_product_is_found_in_a_large_catalog(): void
+    {
+        $this->product(['title' => 'Ananá en almíbar', 'slug' => 'anana', 'published_at' => now()->subYear()]);
+        $now = now();
+        DB::table('products')->insert(array_map(fn (int $i) => [
+            'title' => 'Cono de regalo '.$i, 'slug' => 'cono-'.$i, 'locale' => 'es', 'status' => 'published',
+            'published_at' => $now->copy()->subMinutes($i), 'created_at' => $now, 'updated_at' => $now,
+        ], range(1, 400)));
+
+        $response = $this->ask('q=anana')->assertOk();
+        $this->assertSame(['ok', 1, 'Ananá en almíbar'], [$response->json('status'), $response->json('total'), $response->json('products.0.name')]);
+        // `no` says nothing about a product: it is not searched for (it is in «cono», and in most titles).
+        $response = $this->ask('q=anana%20no')->assertOk();
+        $this->assertSame([1, 'Ananá en almíbar'], [$response->json('total'), $response->json('products.0.name')]);
     }
 
     /** What the model may send, unescaped by Amiba: the answer is always JSON, never a 500. */
@@ -272,6 +304,24 @@ class AmibaProductSearchTest extends TestCase
 
         // Empty, blanks only: the latest products.
         $this->assertCount(2, $this->ask('q=%20%20%20')->assertOk()->json('products'));
+
+        // Nothing searchable (an emoji, a lone number): the newest products, and the note says they are not matches.
+        foreach (['q=%F0%9F%8C%B9', 'q=4'] as $raw) {
+            $latest = $this->ask($raw)->assertOk();
+            $this->assertSame(['ok', 2], [$latest->json('status'), count($latest->json('products'))], $raw);
+            $this->assertStringContainsString('no coincidencias', (string) $latest->json('note'), $raw);
+        }
+        $this->assertStringNotContainsString('no coincidencias', (string) $this->ask('q=monstera')->json('note'));
+    }
+
+    /** A failure before the search (the key lookup, the limiter's cache) is the JSON refusal too, never an HTML page. */
+    public function test_a_failure_before_the_search_is_still_the_json_refusal(): void
+    {
+        RateLimiter::shouldReceive('tooManyAttempts')->andThrow(new RuntimeException('cache down'));
+
+        $response = $this->ask('q=monstera');
+        $this->assertRefusal($response, 503);
+        $this->assertSame('unavailable', $response->json('status'));
     }
 
     public function test_requests_per_minute_are_limited_per_connector_and_wrong_keys_per_ip(): void

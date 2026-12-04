@@ -26,26 +26,28 @@ class AmibaProductsController extends Controller
 
     public function __invoke(Request $request, AmibaProductSearch $search): JsonResponse
     {
-        $search->useSiteLanguage();
-        $record = $search->recordFor(trim((string) $request->header(AmibaChatConnector::KEY_HEADER, '')));
+        // Everything inside the try, the key lookup and the limiter included: a database or cache failure is the 503
+        // refusal, never Laravel's HTML error page handed to the model.
+        try {
+            $search->useSiteLanguage();
+            $record = $search->recordFor(trim((string) $request->header(AmibaChatConnector::KEY_HEADER, '')));
 
-        if ($record === null) {
-            $limiter = 'amiba-products-invalid:'.$request->ip();
-            if (RateLimiter::tooManyAttempts($limiter, max(1, (int) config('cms.amiba_chat.products_invalid_key_per_minute', 30)))) {
+            if ($record === null) {
+                $limiter = 'amiba-products-invalid:'.$request->ip();
+                if (RateLimiter::tooManyAttempts($limiter, max(1, (int) config('cms.amiba_chat.products_invalid_key_per_minute', 30)))) {
+                    return $this->json(429, $search->refusal(AmibaProductSearch::RATE_LIMITED), ['Retry-After' => (string) RateLimiter::availableIn($limiter)]);
+                }
+                RateLimiter::hit($limiter, 60);
+
+                return $this->json(404, $search->refusal(AmibaProductSearch::NOT_FOUND));
+            }
+
+            $limiter = 'amiba-products:'.$record->key;
+            if (RateLimiter::tooManyAttempts($limiter, max(1, (int) config('cms.amiba_chat.products_per_minute', 60)))) {
                 return $this->json(429, $search->refusal(AmibaProductSearch::RATE_LIMITED), ['Retry-After' => (string) RateLimiter::availableIn($limiter)]);
             }
             RateLimiter::hit($limiter, 60);
 
-            return $this->json(404, $search->refusal(AmibaProductSearch::NOT_FOUND));
-        }
-
-        $limiter = 'amiba-products:'.$record->key;
-        if (RateLimiter::tooManyAttempts($limiter, max(1, (int) config('cms.amiba_chat.products_per_minute', 60)))) {
-            return $this->json(429, $search->refusal(AmibaProductSearch::RATE_LIMITED), ['Retry-After' => (string) RateLimiter::availableIn($limiter)]);
-        }
-        RateLimiter::hit($limiter, 60);
-
-        try {
             [$status, $body] = $search->answer(
                 AmibaProductSearch::queryFromRaw((string) $request->server('QUERY_STRING', '')),
                 AmibaProductSearch::limitFrom($request->query('limit')),

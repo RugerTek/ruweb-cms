@@ -72,13 +72,18 @@ final class AmibaProductSearch
     /** Words of the query actually searched for. */
     private const MAX_WORDS = 8;
 
-    /** Rows read before ranking in PHP; the newest first, so a huge catalog favours recent products. */
-    private const CANDIDATES = 300;
+    /**
+     * Prefiltered rows checked in PHP, newest first: the SQL prefilter is loose (a short word such as `anana` becomes
+     * `%_____%`), so every row it lets through is read, in chunks of SCAN_CHUNK, up to this bound for huge catalogs.
+     */
+    private const SCAN_MAX = 5000;
+
+    private const SCAN_CHUNK = 200;
 
     /** Words that say nothing about a product (Spanish and English), dropped before searching. */
     private const STOPWORDS = [
         'de', 'del', 'la', 'las', 'el', 'los', 'lo', 'un', 'una', 'unos', 'unas', 'y', 'o', 'en', 'con', 'sin', 'para',
-        'por', 'al', 'que', 'se', 'su', 'sus', 'mi', 'me', 'te', 'tu', 'es', 'son', 'hay', 'tienen', 'tenes', 'venden',
+        'no', 'si', 'mas', 'por', 'al', 'que', 'se', 'su', 'sus', 'mi', 'me', 'te', 'tu', 'es', 'son', 'hay', 'tienen', 'tenes', 'venden',
         'vendes', 'quiero', 'busco', 'precio', 'precios', 'cuanto', 'cuesta', 'sale', 'the', 'a', 'an', 'and', 'or', 'of',
         'for', 'with', 'in', 'to', 'do', 'you', 'have', 'sell', 'price',
     ];
@@ -204,7 +209,7 @@ final class AmibaProductSearch
 
     /**
      * Products for $query (already cleaned): matching ones ranked by matched words, or the newest when it holds no
-     * searchable word.
+     * searchable word (then the note says they are the newest, not matches).
      *
      * @return array<string, mixed>
      */
@@ -216,9 +221,9 @@ final class AmibaProductSearch
             $products = $this->products()->with($this->relations())->latest('published_at')->latest('id')->limit($limit)->get();
             $total = $this->products()->count();
         } else {
-            $ranked = $this->rank($this->candidates($words), $words);
+            $ranked = $this->rank($words);
             $total = count($ranked);
-            $products = new Collection(array_slice($ranked, 0, $limit));
+            $products = $this->load(array_slice($ranked, 0, $limit));
         }
 
         $body = [
@@ -227,12 +232,14 @@ final class AmibaProductSearch
             'query' => $query,
             'total' => $total,
             'products' => $products->map(fn (Product $product) => $this->present($product))->values()->all(),
-            'more_url' => SiteUrl::origin().'/'.$this->shop->path().($query === '' ? '' : '?q='.rawurlencode($query)),
+            'more_url' => $this->moreUrl($query),
         ];
 
-        return $products->isEmpty()
-            ? $body + ['message' => __('amiba_chat.api_no_results', ['query' => $query])]
-            : $body + ['note' => __('amiba_chat.api_note')];
+        return match (true) {
+            $products->isEmpty() => $body + ['message' => __('amiba_chat.api_no_results', ['query' => $query])],
+            $words === [] => $body + ['note' => __('amiba_chat.api_note_latest')],
+            default => $body + ['note' => __('amiba_chat.api_note')],
+        };
     }
 
     /**
@@ -307,7 +314,7 @@ final class AmibaProductSearch
      *
      * @param  list<string>  $words
      */
-    private function candidates(array $words): Collection
+    private function candidates(array $words): Builder
     {
         $patterns = array_map(fn (string $word): string => '%'.strtr($word, ['a' => '_', 'e' => '_', 'i' => '_', 'o' => '_', 'u' => '_', 'n' => '_']).'%', $words);
 
@@ -320,24 +327,22 @@ final class AmibaProductSearch
                         ->orWhereHas('taxonomies', fn (Builder $terms) => $terms->whereIn('type', [Product::BRAND_TAXONOMY, Product::CATEGORY_TAXONOMY])->where('name', 'like', $pattern));
                 }
             })
-            ->with($this->relations())
-            ->latest('published_at')
-            ->latest('id')
-            ->limit(self::CANDIDATES)
-            ->get();
+            ->with(['variants', 'brands', 'categories']);
     }
 
     /**
-     * Candidates that really contain a word, most matched words first, then the best field (title 3, variant, brand or
-     * category 2, excerpt 1), then the newest.
+     * Ids of the candidates that really contain a word, most matched words first, then the best field (title 3,
+     * variant, brand or category 2, excerpt 1), then the newest. Every candidate is checked, newest id first and in
+     * chunks (only SCAN_MAX of them in a huge catalog), so an old product is not lost behind loosely matching rows.
      *
      * @param  list<string>  $words
-     * @return list<Product>
+     * @return list<int>
      */
-    private function rank(Collection $candidates, array $words): array
+    private function rank(array $words): array
     {
         $scored = [];
-        foreach ($candidates->values() as $position => $product) {
+        $key = (new Product)->getQualifiedKeyName();
+        $this->candidates($words)->lazyByIdDesc(self::SCAN_CHUNK, $key, 'id')->take(self::SCAN_MAX)->each(function (Product $product) use ($words, &$scored) {
             $fields = [
                 3 => self::fold((string) $product->title),
                 2 => self::fold($product->variants->pluck('name')->merge($product->brands->pluck('name'))->merge($product->categories->pluck('name'))->implode(' ')),
@@ -355,12 +360,41 @@ final class AmibaProductSearch
                 }
             }
             if ($matched > 0) {
-                $scored[] = [$matched, $score, $position, $product];
+                $scored[] = [$matched, $score, (int) $product->published_at?->getTimestamp(), (int) $product->id];
             }
-        }
-        usort($scored, fn (array $a, array $b): int => [$b[0], $b[1], $a[2]] <=> [$a[0], $a[1], $b[2]]);
+        });
+        usort($scored, fn (array $a, array $b): int => [$b[0], $b[1], $b[2], $b[3]] <=> [$a[0], $a[1], $a[2], $a[3]]);
 
         return array_column($scored, 3);
+    }
+
+    /**
+     * The products of $ids, in that order, with what present() reads.
+     *
+     * @param  list<int>  $ids
+     */
+    private function load(array $ids): Collection
+    {
+        $products = $ids === [] ? new Collection : $this->products()->with($this->relations())->whereKey($ids)->get()->keyBy('id');
+
+        return new Collection(array_values(array_filter(array_map(fn (int $id) => $products->get($id), $ids))));
+    }
+
+    /**
+     * The public catalog, with `?q=` only when the catalog's own search (ShopController::index: the text as typed in
+     * the title or excerpt) finds something: the word search here is looser, so `?q=` alone would often open an
+     * empty page.
+     */
+    private function moreUrl(string $query): string
+    {
+        $url = SiteUrl::origin().'/'.$this->shop->path();
+        if ($query === '') {
+            return $url;
+        }
+        $like = '%'.addcslashes($query, '\\%_').'%';
+        $found = $this->products()->where(fn (Builder $products) => $products->where('title', 'like', $like)->orWhere('excerpt', 'like', $like))->exists();
+
+        return $found ? $url.'?q='.rawurlencode($query) : $url;
     }
 
     /** @return array<string, mixed> one product as the bot reads it */
@@ -375,14 +409,10 @@ final class AmibaProductSearch
             $available = $this->available($product, $product->stock);
             $priceText = $current?->format() ?? __('amiba_chat.api_price_on_request');
         } else {
-            $amounts = [];
             $available = false;
             foreach ($product->variants as $index => $variant) {
                 $variantAvailable = $this->available($product, $variant->stock);
                 $available = $available || $variantAvailable;
-                if ($variant->price_amount !== null) {
-                    $amounts[] = $variant->price_amount;
-                }
                 if ($index < self::MAX_VARIANTS) {
                     $variants[] = $this->variantText($product, $variant, $variantAvailable);
                 }
@@ -390,9 +420,12 @@ final class AmibaProductSearch
             if ($product->variants->count() > self::MAX_VARIANTS) {
                 $variants[] = __('amiba_chat.api_more_variants', ['count' => $product->variants->count() - self::MAX_VARIANTS]);
             }
-            usort($amounts, fn (Money $a, Money $b): int => $a->amount <=> $b->amount);
-            $current = $amounts[0] ?? null;
-            $varies = $current !== null && (count($amounts) < $product->variants->count() || end($amounts)->amount !== $current->amount);
+            // The «desde» price is the cheapest variant's, and so is the previous price when that variant is on sale.
+            $priced = $product->variants->filter(fn (ProductVariant $variant) => $variant->price_amount !== null)
+                ->sortBy(fn (ProductVariant $variant) => $variant->price_amount->amount)->values();
+            $cheapest = $priced->first();
+            [$current, $before] = $this->prices($cheapest?->price_amount, $cheapest?->compare_at_price_amount);
+            $varies = $current !== null && ($priced->count() < $product->variants->count() || $priced->last()->price_amount->amount !== $current->amount);
             $priceText = match (true) {
                 $current === null => __('amiba_chat.api_price_on_request'),
                 $varies => __('amiba_chat.api_price_from', ['price' => $current->format()]),
@@ -418,7 +451,11 @@ final class AmibaProductSearch
     private function variantText(Product $product, ProductVariant $variant, bool $available): string
     {
         $name = filled($variant->name) ? (string) $variant->name : (string) $product->title;
-        $text = $name.' - '.($variant->price_amount?->format() ?? __('amiba_chat.api_price_on_request'));
+        [$price, $before] = $this->prices($variant->price_amount, $variant->compare_at_price_amount);
+        $text = $name.' - '.($price?->format() ?? __('amiba_chat.api_price_on_request'));
+        if ($before !== null) {
+            $text = __('amiba_chat.api_variant_before', ['variant' => $text, 'price' => $before->format()]);
+        }
 
         return $available ? $text : __('amiba_chat.api_variant_out_of_stock', ['variant' => $text]);
     }

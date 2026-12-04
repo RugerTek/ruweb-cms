@@ -14,6 +14,12 @@ Este changelog empieza **desde el primer snapshot funcional** del proyecto y se 
 - Panel (Conectores › Chatbot Amiba): interruptor «Que el bot consulte los productos», estado de lo que recibe Amiba, URL y nombre del encabezado para copiar, la clave solo al tocar «Mostrar clave» (pedida al servidor, nunca escrita en la página, queda en el log), «Generar otra clave», «Probar búsqueda» y la guía paso a paso para crear la función en Amiba con la descripción de la función, la del parámetro `consulta` y el texto sugerido para las instrucciones del agente, listos para copiar.
 - MCP: `connectors_get`/`connectors_list` agregan `amiba_chat.products_search` (estado, URL, encabezado y textos sugeridos, nunca la clave), `connectors_update` cambia `products_search` y `connectors_rotate_token` rota la clave de `amiba_chat`. «Mostrar clave» y «Probar búsqueda» quedan sin herramienta, con la exención documentada en `docs/operations/mcp.md`.
 - Documentación: `docs/operations/connectors.md#amiba-product-search` (cómo llama Amiba a una función, contrato, negativas, límites y lo que falta verificar con un bot real).
+- **Revisión de Claude Ship:**
+  - La búsqueda ya no pierde productos viejos en catálogos grandes: revisa todas las filas que deja pasar el filtro de SQL (de a 200, hasta 5000), no solo las 300 más nuevas; una palabra corta como «anana» dejaba pasar casi todo el catálogo. «no», «si» y «mas» ya no cuentan como palabras de búsqueda.
+  - `more_url` lleva `?q=` solo si la búsqueda del catálogo encuentra ese texto; si no, es el catálogo completo (antes el bot podía mandar a una búsqueda vacía).
+  - Una consulta sin palabras para buscar (solo emojis, una letra o un número suelto) sigue mostrando los productos más nuevos, pero la nota le dice al modelo que no son coincidencias.
+  - Los productos con variantes muestran el precio anterior en oferta: `before_price_text` es el de la variante más barata y cada variante en oferta dice «(antes Gs. …)».
+  - Una caída de la base de datos o del caché al buscar la clave o contar el límite responde el JSON 503 `unavailable`, no la página de error.
 
 ## 1.6.1 - 2026-12-03
 

@@ -56,10 +56,12 @@ return [
     'api_unavailable' => 'The product search had a temporary problem. Do not make up products, prices or stock: try again later or share the website link.',
     'api_no_results' => 'No products match «:query». Do not make up products: offer the full catalog (more_url) or ask for other words.',
     'api_note' => 'Prices and stock as of this search. Do not make up products, prices or stock: use only this data. To buy or see more, share the link (url).',
+    'api_note_latest' => 'The search had no words to look for: these are the newest products of the catalog, not matches. If the customer is looking for something specific, ask for other words. Prices and stock as of this search. Do not make up products, prices or stock: use only this data. To buy or see more, share the link (url).',
     'api_price_on_request' => 'Price on request',
     'api_price_from' => 'from :price',
     'api_in_stock' => 'In stock',
     'api_out_of_stock' => 'Out of stock',
+    'api_variant_before' => ':variant (was :price)',
     'api_variant_out_of_stock' => ':variant (out of stock)',
     'api_more_variants' => 'and :count more options',
 
