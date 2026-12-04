@@ -22,7 +22,7 @@ Route::middleware(['guest', 'admin.locale'])->group(function () {
     $loginPath = AdminLoginPath::segment();
 
     Route::get('/'.$loginPath, [LoginController::class, 'showLoginForm'])->name('admin.login');
-    Route::post('/'.$loginPath, [LoginController::class, 'login'])->name('admin.login.submit');
+    Route::post('/'.$loginPath, [LoginController::class, 'login'])->middleware('throttle:admin-login')->name('admin.login.submit');
 });
 
 $catalogLocales = Locale::catalogCodes();
