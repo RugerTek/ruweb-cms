@@ -42,6 +42,25 @@ class SupportNotices
     }
 
     /**
+     * The sensitive actions to tell this user about, oldest first, in plain words: every one done after since(), also
+     * in a session older than the 20 that for() lists.
+     *
+     * @return list<string>
+     */
+    public function actionLines(?User $user): array
+    {
+        if (! $this->visibleTo($user)) {
+            return [];
+        }
+        $since = $this->since($user);
+        $sessions = SupportSession::query()
+            ->whereHas('audits', fn ($audits) => SupportSensitiveActions::applied($audits)->where('at', '>', $since))
+            ->get(['id']);
+
+        return app(SupportSensitiveActions::class)->linesFor($sessions, $since);
+    }
+
+    /**
      * From when entries and sensitive actions are new to this administrator: DAYS days ago, or the moment they last
      * dismissed the notice when that is later. The actions are compared by their own time (`support_audit.at`), not
      * by when their session started.

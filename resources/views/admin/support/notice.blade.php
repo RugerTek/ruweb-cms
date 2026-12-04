@@ -16,7 +16,7 @@
                 @endif
             </p>
             @php
-                $supportActions = app(\App\Services\SupportAccess\SupportSensitiveActions::class)->linesFor($supportEntries, $supportNotices->since(auth()->user()));
+                $supportActions = $supportNotices->actionLines(auth()->user());
                 $shownActions = array_slice($supportActions, 0, \App\Services\SupportAccess\SupportSensitiveActions::NOTICE_LINES);
             @endphp
             @if ($supportActions !== [])

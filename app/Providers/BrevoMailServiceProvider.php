@@ -16,7 +16,7 @@ use Throwable;
 /**
  * Outgoing email from Admin > Email (docs/operations/email.md): registers the Brevo API transport, applies the
  * panel settings (provider Brevo or SMTP, sender) through MailSettings, and keeps MailSettings' last error current:
- * a queued email or contact notification that fails records it, any email that goes out clears it.
+ * a queued email or contact notification that fails records it, any email of the site that goes out clears it.
  */
 class BrevoMailServiceProvider extends ServiceProvider
 {
@@ -33,7 +33,12 @@ class BrevoMailServiceProvider extends ServiceProvider
 
         $this->applyRuntimeMailConfig();
 
-        Event::listen(MessageSent::class, fn () => app(MailSettings::class)->clearError());
+        Event::listen(MessageSent::class, function (MessageSent $event): void {
+            // RügerTek's alerts leave by the .env mail (MailSettings::alertMailer()): they say nothing about the site's.
+            if (! str_starts_with((string) ($event->data['mailer'] ?? ''), MailSettings::SERVER_MAILER_PREFIX)) {
+                app(MailSettings::class)->clearError();
+            }
+        });
         Event::listen(JobExceptionOccurred::class, function (JobExceptionOccurred $event): void {
             if (in_array($event->job->resolveName(), self::MAIL_JOBS, true)) {
                 app(MailSettings::class)->recordError($event->exception);

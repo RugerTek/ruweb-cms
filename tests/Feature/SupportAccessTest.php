@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Admin\SupportActivityController;
 use App\Http\Controllers\McpSupportActivityController;
 use App\Http\Middleware\EnforceSupportSession;
 use App\Http\Middleware\RecordSupportActivity;
@@ -1223,6 +1224,95 @@ class SupportAccessTest extends TestCase
         $this->assertSame('sent', $actions[1]['alert']);
         $this->assertStringNotContainsString('xkeysib-secreto-456', json_encode($data));
         $this->assertSame([], collect($data['data'][0]['changes'])->firstWhere('route_name', 'admin.support.exit')['actions'] ?? []);
+    }
+
+    public function test_a_failover_alert_mailer_keeps_only_the_mailers_that_deliver(): void
+    {
+        $this->seedSettings();
+        // Laravel's default failover: the real SMTP, then the log. An alert the SMTP refuses must not end in the log as sent.
+        config(['mail.ruweb_server' => null, 'mail.ruweb_server_smtp' => null, 'mail.default' => 'failover', 'mail.mailers.failover.mailers' => ['smtp', 'log'], 'mail.mailers.smtp.host' => 'smtp.servidor.test', 'mail.mailers.smtp.port' => 587]);
+
+        $this->assertSame('ruweb_server_failover', app(MailSettings::class)->alertMailer());
+        $this->assertSame(['ruweb_server_smtp'], config('mail.mailers.ruweb_server_failover.mailers'));
+        $this->assertSame('smtp.servidor.test', config('mail.mailers.ruweb_server_smtp.host'));
+    }
+
+    public function test_an_alert_error_hides_the_env_mail_secrets_while_the_panel_uses_its_own(): void
+    {
+        $this->seedSettings();
+        config(['mail.ruweb_server' => null, 'mail.ruweb_server_smtp' => null, 'mail.mailers.smtp.password' => 'clave-del-env-123', 'mail.mailers.smtp.url' => 'smtp://avisos:clave-url-456@smtp.servidor.test:587', 'mail.mailers.brevo.key' => 'xkeysib-del-env-789']);
+        foreach (['mail_provider' => 'smtp', 'smtp_host' => 'smtp.cliente.test', 'smtp_port' => '587', 'smtp_password' => 'clave-del-panel', 'brevo_api_key' => 'xkeysib-del-panel'] as $key => $value) {
+            Setting::set($key, $value);
+        }
+        Setting::clearCache();
+        $mail = app(MailSettings::class);
+        // The panel's SMTP replaces the .env one; RügerTek's alerts still leave by the .env one (ruweb_server_smtp).
+        $mail->apply();
+        $this->assertSame('smtp.cliente.test', config('mail.mailers.smtp.host'));
+
+        $scrubbed = $mail->scrub('535 rechazado: clave-del-env-123, smtp://avisos:clave-url-456@smtp.servidor.test:587, xkeysib-del-env-789, clave-del-panel');
+        foreach (['clave-del-env-123', 'clave-url-456', 'xkeysib-del-env-789', 'clave-del-panel'] as $secret) {
+            $this->assertStringNotContainsString($secret, $scrubbed);
+        }
+    }
+
+    public function test_an_alert_that_goes_out_leaves_the_sites_last_mail_error(): void
+    {
+        $mail = app(MailSettings::class);
+        $mail->recordError('Brevo: clave inválida');
+        config(['mail.mailers.ruweb_server_prueba' => ['transport' => 'array'], 'mail.mailers.array' => ['transport' => 'array']]);
+
+        Mail::mailer('ruweb_server_prueba')->raw('Aviso', fn ($message) => $message->to('seguridad@rugertek.com'));
+        $this->assertSame('Brevo: clave inválida', $mail->lastError()['message'] ?? null);
+
+        // An email of the site does clear it.
+        Mail::mailer('array')->raw('Pedido', fn ($message) => $message->to('cliente@cliente.test'));
+        $this->assertNull($mail->lastError());
+    }
+
+    public function test_the_notice_keeps_an_action_of_an_older_session_behind_twenty_newer_ones(): void
+    {
+        $this->seedSettings();
+        $admin = User::factory()->create(['role' => 'admin']);
+        $start = Carbon::now()->subDays(2);
+        $old = $this->supportSessionRow($start);
+        SupportAudit::query()->create(['session_id' => $old->id, 'at' => $start->copy()->addMinutes(30), 'method' => 'POST', 'path' => 'admin/users', 'route_name' => 'admin.users.store', 'status' => 302,
+            'actions' => [['action' => SupportSensitiveActions::USER_CREATED, 'name' => 'Laura', 'email' => 'laura@cliente.test', 'admin' => true]]]);
+        foreach (range(1, 20) as $minutes) {
+            $this->supportSessionRow($start->copy()->addMinutes($minutes));
+        }
+
+        $this->assertNotContains($old->id, app(SupportNotices::class)->for($admin)->pluck('id')->all());
+        $this->actingAs($admin)->get(route('admin.dashboard'))->assertOk()
+            ->assertSee('Creó el usuario Laura (laura@cliente.test), con rol de administrador.');
+    }
+
+    public function test_the_activity_list_shows_a_sensitive_action_past_the_first_changes(): void
+    {
+        $this->seedSettings();
+        $admin = User::factory()->create(['role' => 'admin']);
+        $start = Carbon::now()->subHour();
+        $session = $this->supportSessionRow($start);
+        foreach (range(1, SupportActivityController::CHANGES_PREVIEW + 2) as $minutes) {
+            SupportAudit::query()->create(['session_id' => $session->id, 'at' => $start->copy()->addMinutes($minutes), 'method' => 'PUT', 'path' => 'admin/settings', 'route_name' => 'admin.settings.update', 'status' => 302]);
+        }
+        SupportAudit::query()->create(['session_id' => $session->id, 'at' => $start->copy()->addMinutes(30), 'method' => 'POST', 'path' => 'admin/users/5/password-reset', 'route_name' => 'admin.users.password-reset', 'status' => 302,
+            'actions' => [['action' => SupportSensitiveActions::RESET_LINK_SENT, 'name' => 'Pedro', 'email' => 'pedro@cliente.test']]]);
+
+        // 8 changes: the first 5, the one with the action, and «+ 2 más».
+        $this->actingAs($admin)->get(route('admin.support-activity.index'))->assertOk()
+            ->assertSee('Le mandó a Pedro (pedro@cliente.test) un enlace para cambiar la contraseña.')
+            ->assertSee('+ 2 más');
+    }
+
+    /** A finished support session row, without going through a pass. */
+    private function supportSessionRow(Carbon $startedAt): SupportSession
+    {
+        return SupportSession::query()->create([
+            'operator_email' => 'ana@rugertek.com', 'operator_name' => 'Ana', 'role' => 'operacion', 'issuer' => 'ruweb-cloud',
+            'jti' => bin2hex(random_bytes(16)), 'started_at' => $startedAt, 'expires_at' => $startedAt->copy()->addHours(2),
+            'ended_at' => $startedAt->copy()->addHour(), 'end_reason' => 'exit',
+        ]);
     }
 
     public function test_support_creates_a_user_by_invitation_and_never_knows_the_password(): void

@@ -82,9 +82,11 @@
                         <td class="px-4 py-3 hidden md:table-cell text-sm text-gray-400">{{ __('support.duration_minutes', ['minutes' => $session->durationMinutes()]) }}</td>
                         <td class="px-4 py-3">
                             <p class="text-xs text-gray-500">{{ trans_choice('support.changes_count', $session->changes_count, ['count' => $session->changes_count]) }} · {{ trans_choice('support.views_count', $session->views_count, ['count' => $session->views_count]) }}</p>
-                            @if ($session->audits->isNotEmpty())
+                            @php $later = $laterActions->get($session->id, collect()); @endphp
+                            @if ($session->audits->isNotEmpty() || $later->isNotEmpty())
                                 <ul class="mt-1 space-y-0.5">
-                                    @foreach ($session->audits as $audit)
+                                    {{-- The first changes, then any later one with a sensitive action. --}}
+                                    @foreach ($session->audits->concat($later) as $audit)
                                         <li class="text-sm text-gray-300">{{ $summary->describe($audit) }}
                                             @foreach ($sensitive->linesForAudit($audit) as $line)
                                                 <span class="block text-amber-200/90" data-support-actions>{{ $line }}</span>
@@ -92,8 +94,9 @@
                                         </li>
                                     @endforeach
                                 </ul>
-                                @if ($session->changes_count > $session->audits->count())
-                                    <p class="text-xs text-gray-500 mt-1">{{ __('support.more_changes', ['count' => $session->changes_count - $session->audits->count()]) }}</p>
+                                @php $moreChanges = $session->changes_count - $session->audits->count() - $later->whereNotIn('method', ['GET', 'HEAD'])->count(); @endphp
+                                @if ($moreChanges > 0)
+                                    <p class="text-xs text-gray-500 mt-1">{{ __('support.more_changes', ['count' => $moreChanges]) }}</p>
                                 @endif
                             @endif
                             <a href="{{ route('admin.support-activity.show', $session->id) }}" class="inline-block mt-1 text-xs text-sky-400 hover:text-sky-300">{{ __('support.view_detail') }}</a>

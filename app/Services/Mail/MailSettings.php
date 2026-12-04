@@ -68,7 +68,7 @@ final class MailSettings
     private const SERVER_SMTP = 'mail.ruweb_server_smtp';
 
     /** Prefix of the mailers alertMailer() registers from the .env values, apart from the ones the panel rewrites. */
-    private const SERVER_MAILER_PREFIX = 'ruweb_server_';
+    public const SERVER_MAILER_PREFIX = 'ruweb_server_';
 
     private const LAST_ERROR_KEY = 'mail:last_error';
 
@@ -193,8 +193,14 @@ final class MailSettings
         return $address !== '' && strcasecmp($address, self::PLACEHOLDER_FROM) !== 0 ? $address : null;
     }
 
-    /** $mailer with the .env values only: a copy for the mailers the panel rewrites (also inside failover/roundrobin). */
-    private function serverMailer(string $mailer): string
+    /**
+     * $mailer with the .env values only: a copy for the mailers the panel rewrites (also inside failover/roundrobin).
+     * A failover or roundrobin copy keeps only the mailers that deliver: a `log` or `array` one (Laravel's default
+     * failover ends in `log`) would take an alert the real server refused and count it as sent.
+     *
+     * @param  list<string>  $seen  mailers already copied (a failover listing itself)
+     */
+    private function serverMailer(string $mailer, array $seen = []): string
     {
         $name = self::SERVER_MAILER_PREFIX.$mailer;
         if ($mailer === self::PROVIDER_SMTP) {
@@ -203,7 +209,14 @@ final class MailSettings
             // `server_only`: the transport takes BREVO_API_KEY, never the panel's key (BrevoMailServiceProvider).
             config(["mail.mailers.$name" => ['transport' => 'brevo', 'key' => config('mail.mailers.brevo.key'), 'server_only' => true]]);
         } elseif (in_array(config("mail.mailers.$mailer.transport"), ['failover', 'roundrobin'], true)) {
-            $children = array_map(fn ($child): string => in_array($child, [self::PROVIDER_SMTP, self::PROVIDER_BREVO], true) ? $this->serverMailer($child) : (string) $child, (array) config("mail.mailers.$mailer.mailers", []));
+            $env = $this->serverConfig();
+            $seen = [...$seen, $mailer];
+            $children = [];
+            foreach ((array) config("mail.mailers.$mailer.mailers", []) as $child) {
+                if ($this->delivering((string) $child, $env, $seen) !== null) {
+                    $children[] = $this->serverMailer((string) $child, $seen);
+                }
+            }
             config(["mail.mailers.$name" => ['mailers' => $children] + (array) config("mail.mailers.$mailer")]);
         } else {
             return $mailer;
@@ -396,7 +409,7 @@ final class MailSettings
     /**
      * Remove the configured secrets from a message (some servers echo credentials back) and shorten it: the panel's
      * SMTP password and Brevo key, BREVO_API_KEY, MAIL_PASSWORD and the user and password inside MAIL_URL (as written
-     * and decoded).
+     * and decoded). The .env ones count even when the panel's replace them: RügerTek's alerts still use them.
      */
     public function scrub(string $message): string
     {
@@ -416,16 +429,21 @@ final class MailSettings
      */
     private function secrets(): array
     {
-        $secrets = [(string) $this->setting('smtp_password'), $this->brevoKey(), (string) config('mail.mailers.smtp.password')];
-        $url = (string) config('mail.mailers.smtp.url');
-        $parts = $url !== '' ? parse_url($url) : false;
-        if (is_array($parts)) {
-            foreach (['user', 'pass'] as $part) {
-                $value = (string) ($parts[$part] ?? '');
-                array_push($secrets, $value, rawurldecode($value));
-            }
-            if (isset($parts['user']) || isset($parts['pass'])) {
-                $secrets[] = $url;
+        // BREVO_API_KEY apart from brevoKey(), which is the panel's key when it has one; the .env `smtp` mailer apart
+        // from the one in use, which apply() replaces with the panel's (alertMailer() sends with both .env ones).
+        $secrets = [(string) $this->setting('smtp_password'), $this->brevoKey(), (string) config('mail.mailers.brevo.key')];
+        foreach (['mail.mailers.smtp', self::SERVER_SMTP] as $smtp) {
+            $secrets[] = (string) config("$smtp.password");
+            $url = (string) config("$smtp.url");
+            $parts = $url !== '' ? parse_url($url) : false;
+            if (is_array($parts)) {
+                foreach (['user', 'pass'] as $part) {
+                    $value = (string) ($parts[$part] ?? '');
+                    array_push($secrets, $value, rawurldecode($value));
+                }
+                if (isset($parts['user']) || isset($parts['pass'])) {
+                    $secrets[] = $url;
+                }
             }
         }
         $secrets = array_values(array_unique(array_filter($secrets, fn (string $secret): bool => $secret !== '')));

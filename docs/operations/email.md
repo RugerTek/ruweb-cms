@@ -93,9 +93,9 @@ from either place.
 mailer while the panel is incomplete. On failure the panel shows
 the provider's real error (connection refused, authentication failed, certificate…) with any secret replaced by
 `[oculto]` (`scrub()`: the panel's SMTP password and Brevo key, `BREVO_API_KEY`, `MAIL_PASSWORD`, and the user and
-password inside `MAIL_URL`, as written and decoded). The last failure of any email (test, queued order email, contact notification) is kept with its date and
-provider and shown on Admin > Email until an email goes out again. `php artisan mail:test` does the same from the
-console.
+password inside `MAIL_URL`, as written and decoded; the `.env` ones even while the panel's SMTP replaces them). The last failure of any email (test, queued order email, contact notification) is kept with its date and
+provider and shown on Admin > Email until an email of the site goes out again (RügerTek's support alerts, which leave
+by the `.env` mail, do not clear it). `php artisan mail:test` does the same from the console.
 
 Common SMTP errors:
 

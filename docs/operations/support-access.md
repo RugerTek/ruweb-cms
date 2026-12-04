@@ -328,8 +328,9 @@ use it. Otherwise, with the site's email switched off the alert would be lost si
 a server of their own the next alerts would go through it. `MailSettings::alertMailer()` takes the mailer from `.env`
 only: `RUWEB_SUPPORT_ALERT_MAILER` when set, otherwise `MAIL_MAILER`, otherwise Brevo with `BREVO_API_KEY`. The `smtp`
 and `brevo` mailers are registered again as `ruweb_server_smtp` / `ruweb_server_brevo` with the `.env` values that
-`MailSettings::apply()` keeps on boot before writing the panel's over them. The sender is `MAIL_FROM_ADDRESS` when it is
-real.
+`MailSettings::apply()` keeps on boot before writing the panel's over them. A `failover` or `roundrobin` mailer is
+copied with only its mailers that deliver: Laravel's default failover ends in `log`, which would take an alert the real
+server refused and count it as sent. The sender is `MAIL_FROM_ADDRESS` when it is real.
 
 **Sites RügerTek hosts need real mail in their `.env`** (for example `MAIL_MAILER=smtp` with RügerTek's SMTP and
 `MAIL_FROM_ADDRESS`, or `BREVO_API_KEY`), plus `RUWEB_SUPPORT_ALERT_EMAIL`. With `log`, `array` or Laravel's
