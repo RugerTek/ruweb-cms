@@ -19,6 +19,7 @@ use App\Models\OdooSyncCursor;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\AmibaChat\AmibaChat;
+use App\Services\AmibaChat\AmibaProductSearch;
 use App\Services\Connectors\ConnectorOperations;
 use App\Services\Connectors\Odoo\OdooConnectionOperations;
 use App\Services\Connectors\Odoo\OdooStatus;
@@ -40,6 +41,8 @@ use Illuminate\Validation\Validator as ValidatorInstance;
  * and reported as `conversions_api.token_configured`. The Meta catalog reports its «Conectar con Facebook» state as
  * `meta_connection` (mode, business, catalog, «termina en»), never the Graph token. The Amiba chatbot's widget handle is
  * public (it is in the HTML of every page), so it is returned in `amiba_chat`; a pasted snippet is accepted as `handle`.
+ * Its product search for Amiba's function (`products_search`) reports the URL and the header name, never the key; the
+ * key is rotated with connectors_rotate_token and shown only in the panel.
  * Odoo reports `odoo_status` (OdooStatus::summary(): connection, features, catalog run, outbox, API key expiry, the last
  * «Volver a emparejar»), never its API key; its connection settings go through OdooConnectionOperations like in the
  * panel, and `odoo_test`, `odoo_sync`, `odoo_retry` and `odoo_rematch` are the panel's «Probar conexión»,
@@ -163,14 +166,17 @@ class McpConnectorController extends Controller
 
     /**
      * New feed token: the previous URL stops working at once. Answers only when it happened; the new URL is shown
-     * in the panel, never here.
+     * in the panel, never here. The Amiba chatbot's token is the key of its product search: same rule, new key only in
+     * the panel.
      */
     public function rotateToken(Request $request, string $connector): JsonResponse
     {
         $user = $request->user();
         $this->authorizeAdmin($user);
-        // Only feed connectors have a feed token (Bancard and the Meta Pixel answer 404).
-        $this->registry->feed($connector);
+        // Only feed connectors and the Amiba chatbot (its product search key) have a token; the rest answer 404.
+        if (! $this->registry->get($connector) instanceof AmibaChatConnector) {
+            $this->registry->feed($connector);
+        }
         $validated = Validator::make($request->all(), ['expected_revision' => self::REVISION])->validate();
 
         DB::transaction(function () use ($user, $connector, $validated) {
@@ -183,8 +189,9 @@ class McpConnectorController extends Controller
             'key' => $connector,
             'rotated_at' => $record?->token_rotated_at?->toISOString(),
             'revision' => $this->operations->revision($record ?? $this->blank($connector)),
-            'feed_url_location' => 'Only in the admin panel: '.$this->panelUrl($connector).' . The previous URL no longer works; paste the new one where the old one was used.',
-        ]]);
+        ] + ($connector === AmibaChatConnector::KEY
+            ? ['key_location' => 'Only in the admin panel: '.$this->panelUrl($connector).' («Mostrar clave»). The previous key no longer works; paste the new one in the X-Ruweb-Key header of the Amiba function.']
+            : ['feed_url_location' => 'Only in the admin panel: '.$this->panelUrl($connector).' . The previous URL no longer works; paste the new one where the old one was used.'])]);
     }
 
     /**
@@ -394,6 +401,36 @@ class McpConnectorController extends Controller
             'site_origin' => AmibaChat::siteOrigin(),
             'allowed_origin_hint' => 'In Amiba, the widget\'s Web Chat node > Widget settings > Allowed origins must list site_origin exactly (or be empty, which allows any site).',
             'test_location' => 'Only in the admin panel ('.$this->panelUrl($key).'): the Test button asks Amiba for the widget.',
+            'products_search' => $this->amibaProductsSearch($key),
+        ];
+    }
+
+    /**
+     * «Que el bot conozca tus productos» (docs/operations/connectors.md#amiba-product-search): whether the switch is on,
+     * whether a request with the key gets products now (`state`), the URL and header to set in the Amiba function and
+     * the texts the panel suggests for it. Never the key: it is shown only in the panel and rotated with
+     * connectors_rotate_token. «Probar búsqueda» runs only in the panel; products_list reads the same catalog.
+     */
+    private function amibaProductsSearch(string $key): array
+    {
+        $search = app(AmibaProductSearch::class);
+        $state = $search->state();
+
+        return [
+            'enabled' => $search->switchedOn(),
+            'answering' => $state === AmibaProductSearch::ANSWERING,
+            'state' => $state,
+            'url' => AmibaProductSearch::endpointTemplate(),
+            'method' => 'GET',
+            'key_header' => AmibaChatConnector::KEY_HEADER,
+            'key_location' => 'Secret: shown only in the admin panel ('.$this->panelUrl($key).', «Mostrar clave»), never through MCP. connectors_rotate_token makes it stop working and creates another.',
+            'amiba_function' => [
+                'name' => AmibaChatConnector::FUNCTION_NAME,
+                'description' => __('amiba_chat.products_function_description'),
+                'parameter' => AmibaChatConnector::FUNCTION_PARAMETER,
+                'parameter_description' => __('amiba_chat.products_parameter_description'),
+                'agent_instructions' => __('amiba_chat.products_instructions'),
+            ],
         ];
     }
 

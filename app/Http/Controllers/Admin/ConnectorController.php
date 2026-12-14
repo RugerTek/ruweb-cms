@@ -20,14 +20,18 @@ use App\Models\Connector;
 use App\Services\AmibaChat\AmibaChat;
 use App\Services\AmibaChat\AmibaChatOperations;
 use App\Services\AmibaChat\AmibaChatTestResult;
+use App\Services\AmibaChat\AmibaProductSearch;
 use App\Services\Connectors\ConnectorOperations;
 use App\Services\Marketing\MetaPixel;
 use App\Services\Marketing\MetaPixelOperations;
 use App\Support\AdminCapabilities;
 use App\Support\ShopModule;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\Rules\In;
 use Illuminate\Validation\ValidationException;
@@ -146,8 +150,13 @@ class ConnectorController extends Controller
     {
         $this->operations->rotateToken($request->user(), $connector);
 
-        return redirect()->route('admin.connectors.show', ['connector' => $connector])
-            ->with('success', __(self::metaKeepsFeedUrl($connector) ? 'connectors.token_rotated_connected' : 'connectors.token_rotated'));
+        $message = match (true) {
+            $connector === AmibaChatConnector::KEY => 'amiba_chat.products_key_rotated',
+            self::metaKeepsFeedUrl($connector) => 'connectors.token_rotated_connected',
+            default => 'connectors.token_rotated',
+        };
+
+        return redirect()->route('admin.connectors.show', ['connector' => $connector])->with('success', __($message));
     }
 
     /**
@@ -285,11 +294,65 @@ class ConnectorController extends Controller
         return $result->outcome === AmibaChatTestResult::ORIGIN_NOT_ALLOWED ? $redirect->with('amiba_chat_add_origin', $result->origin) : $redirect;
     }
 
-    /** The Amiba chatbot detail: status card, widget code form, test button and the guide to find the code in Amiba. */
+    /**
+     * «Que el bot consulte los productos»: switches the product search for Amiba's function on or off through
+     * ConnectorOperations::updateSettings() (MCP: `connectors_update` with `products_search`). Widget settings are kept.
+     */
+    public function updateAmibaProducts(Request $request, string $connector): RedirectResponse
+    {
+        $this->amibaChat($connector);
+        $revision = $request->filled('expected_revision') ? (string) $request->input('expected_revision') : null;
+
+        try {
+            $this->operations->updateSettings($request->user(), $connector, ['products_search' => $request->boolean('products_search')], $revision);
+        } catch (RevisionConflict) {
+            return back()->withErrors(['expected_revision' => __('connectors.revision_conflict')]);
+        }
+
+        return redirect()->route('admin.connectors.show', ['connector' => $connector])->with('success', __('amiba_chat.products_saved'));
+    }
+
+    /**
+     * «Mostrar clave»: the key Amiba sends in X-Ruweb-Key, handed out on request (POST, the panel's JSON fetch) and never
+     * written into the page, with `no-store`. Each reveal is logged. MCP never returns it.
+     */
+    public function amibaProductsKey(Request $request, string $connector): JsonResponse
+    {
+        $this->amibaChat($connector);
+        Gate::forUser($request->user())->authorize(ConnectorOperations::ABILITY);
+        $headers = ['Cache-Control' => 'no-store, private'];
+        $record = $this->registry->record($connector);
+        $key = $record?->plainToken();
+        if ($key === null) {
+            $message = $record?->token_hash === null ? __('amiba_chat.products_needs_active') : __('amiba_chat.products_key_unreadable');
+
+            return response()->json(['key' => null, 'message' => $message], 409, $headers);
+        }
+        Log::info('Amiba product search key shown in the panel.', ['user_id' => $request->user()->id]);
+
+        return response()->json(['key' => $key, 'header' => AmibaChatConnector::KEY_HEADER], 200, $headers);
+    }
+
+    /** «Probar búsqueda»: what the bot would get now for one word (AmibaProductSearch::test()). */
+    public function testAmibaProducts(Request $request, string $connector, AmibaProductSearch $search): RedirectResponse
+    {
+        $this->amibaChat($connector);
+        $result = $search->test($request->user(), $request->input('query'));
+
+        return redirect()->route('admin.connectors.show', ['connector' => $connector])
+            ->withInput($request->only('query'))
+            ->with('amiba_products_test', $result);
+    }
+
+    /**
+     * The Amiba chatbot detail: status card, widget code form, test button, the guide to find the code in Amiba and
+     * «Que el bot conozca tus productos» (switch, URL, key on demand, test search and the guide for the function).
+     */
     private function showAmibaChat(string $connector, AmibaChatConnector $definition): View
     {
         $card = $this->card($connector, $definition);
         $record = $card['record'];
+        $search = app(AmibaProductSearch::class);
 
         return view('admin.connectors.amiba-chat', $card + [
             'settings' => $this->registry->settings($connector),
@@ -297,6 +360,10 @@ class ConnectorController extends Controller
             'siteOrigin' => AmibaChat::siteOrigin(),
             'loaderUrl' => AmibaChat::loaderUrl(),
             'shopCheckout' => app(ShopModule::class)->checkout(),
+            'shopCatalog' => app(ShopModule::class)->catalog(),
+            'productsState' => $search->state(),
+            'productsUrl' => AmibaProductSearch::endpointTemplate(),
+            'productsKeyUnreadable' => $record?->token_hash !== null && $record->plainToken() === null,
         ]);
     }
 
