@@ -50,6 +50,12 @@
 
             @include('admin.users._custom-code-permission')
 
+            @if (auth()->user()->isSupport())
+            {{-- RügerTek support never knows a password: the user gets an email to choose one (docs/operations/support-access.md#users). --}}
+            <div class="sm:col-span-2" data-invite-note>
+                <p class="text-xs text-gray-500">{{ __('support.users.invite_note') }}</p>
+            </div>
+            @else
             <div>
                 <label for="password" class="block text-sm font-medium text-gray-300 mb-1">{{ __('admin.field_new_password') }}</label>
                 <input type="password" id="password" name="password" required
@@ -62,6 +68,7 @@
                 <input type="password" id="password_confirmation" name="password_confirmation" required
                        class="w-full bg-[#1a1a1a] border border-white/10 text-white text-sm rounded-md px-3 py-2 placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-sky-500/50 focus:border-sky-500/50">
             </div>
+            @endif
         </div>
     </div>
 

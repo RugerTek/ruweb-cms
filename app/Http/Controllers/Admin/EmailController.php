@@ -23,7 +23,7 @@ use Throwable;
 class EmailController extends Controller
 {
     /** Settings this screen writes; anything else in the request is ignored. */
-    public const KEYS = ['mail_enabled', 'mail_provider', 'brevo_api_key', 'smtp_host', 'smtp_port', 'smtp_encryption', 'smtp_username', 'smtp_password', 'mail_from_address', 'mail_from_name'];
+    public const KEYS = MailSettings::SETTING_KEYS;
 
     public function __construct(private readonly MailSettings $mail) {}
 
@@ -32,7 +32,7 @@ class EmailController extends Controller
         Setting::clearCache();
 
         return view('admin.email.index', [
-            'values' => collect(self::KEYS)->mapWithKeys(fn (string $key) => [$key => in_array($key, ['brevo_api_key', 'smtp_password'], true) ? null : Setting::get($key)])->all(),
+            'values' => collect(self::KEYS)->mapWithKeys(fn (string $key) => [$key => in_array($key, MailSettings::SECRET_KEYS, true) ? null : Setting::get($key)])->all(),
             'stored' => [
                 'brevo_api_key' => trim((string) Setting::get('brevo_api_key')) !== '',
                 'smtp_password' => (string) Setting::get('smtp_password') !== '',
@@ -73,6 +73,7 @@ class EmailController extends Controller
             }
         }
 
+        // In support mode a change here goes to the client notice and to RügerTek before it is saved (SettingOperations::persist).
         $settings->persist($request->user(), $input);
         Setting::clearCache();
 

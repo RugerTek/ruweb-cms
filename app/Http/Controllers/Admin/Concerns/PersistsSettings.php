@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin\Concerns;
 
+use App\Models\Setting;
 use App\Services\Settings\SettingOperations;
 use App\Support\LinkDestination;
 use App\Support\RichTextSanitizer;
@@ -25,6 +26,36 @@ trait PersistsSettings
     protected function persistSettings(array $settings): void
     {
         app(SettingOperations::class)->persist(request()->user(), $settings);
+    }
+
+    /**
+     * The settings of $settings whose row is in one of $groups, plus $keys: a screen saves its own settings and ignores
+     * any other a crafted request adds, the email ones above all (docs/operations/support-access.md#sensitive-actions).
+     *
+     * @param  array<string, mixed>  $settings
+     * @param  list<string>  $groups
+     * @param  list<string>  $keys
+     * @return array<string, mixed>
+     */
+    protected function onlySettingsOf(array $settings, array $groups, array $keys = []): array
+    {
+        $own = Setting::query()->whereIn('key', array_keys($settings))->whereIn('group', $groups)->pluck('key')->all();
+
+        return array_intersect_key($settings, array_flip([...$own, ...$keys]));
+    }
+
+    /**
+     * $settings without the ones whose row is in one of $groups (settings edited on their own screens).
+     *
+     * @param  array<string, mixed>  $settings
+     * @param  list<string>  $groups
+     * @return array<string, mixed>
+     */
+    protected function withoutSettingsOf(array $settings, array $groups): array
+    {
+        $other = Setting::query()->whereIn('key', array_keys($settings))->whereIn('group', $groups)->pluck('key')->all();
+
+        return array_diff_key($settings, array_flip($other));
     }
 
     /**

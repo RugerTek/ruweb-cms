@@ -44,6 +44,9 @@ Schedule::command('meta:health-check')->daily()->withoutOverlapping();
 Schedule::command('odoo:sync-catalog')->everyMinute()->withoutOverlapping();
 Schedule::command('odoo:send-outbox')->everyMinute()->withoutOverlapping();
 
+// RügerTek support record: retention of sessions/activity and forgetting expired pass ids (docs/operations/support-access.md).
+Schedule::command('support:prune')->daily()->withoutOverlapping();
+
 // Guest carts expire after cms.shop.checkout.cart_days without activity; their lines go with them (cascade).
 Artisan::command('shop:prune-carts', function () {
     $this->line('Expired carts deleted: '.Cart::query()->expired()->delete());
