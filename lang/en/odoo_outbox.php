@@ -22,6 +22,7 @@ return [
     'confirmed_help' => 'Confirmed in Odoo when sent.',
     'open_in_odoo' => 'Open in Odoo',
     'warning_total_mismatch' => 'The total in Odoo differs from the website (taxes, or shipping without a product). Check it in Odoo.',
+    'warning_previous_database' => 'Sent to the previous Odoo database (:name), before pairing again: it is not sent to the new one.',
     'retry' => 'Retry',
     'retry_help' => 'Puts it back in the queue; it is sent within the next minute.',
     'retry_queued' => 'Done: the order is sent to Odoo again within the next minute.',

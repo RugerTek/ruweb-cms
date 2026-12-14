@@ -40,9 +40,10 @@ use Illuminate\Validation\Validator as ValidatorInstance;
  * and reported as `conversions_api.token_configured`. The Meta catalog reports its «Conectar con Facebook» state as
  * `meta_connection` (mode, business, catalog, «termina en»), never the Graph token. The Amiba chatbot's widget handle is
  * public (it is in the HTML of every page), so it is returned in `amiba_chat`; a pasted snippet is accepted as `handle`.
- * Odoo reports `odoo_status` (OdooStatus::summary(): connection, features, catalog run, outbox, API key expiry), never
- * its API key; its connection settings go through OdooConnectionOperations like in the panel, and `odoo_test`,
- * `odoo_sync` and `odoo_retry` are the panel's «Probar conexión», «Sincronizar» and «Reintentar».
+ * Odoo reports `odoo_status` (OdooStatus::summary(): connection, features, catalog run, outbox, API key expiry, the last
+ * «Volver a emparejar»), never its API key; its connection settings go through OdooConnectionOperations like in the
+ * panel, and `odoo_test`, `odoo_sync`, `odoo_retry` and `odoo_rematch` are the panel's «Probar conexión»,
+ * «Sincronizar», «Reintentar» and «Volver a emparejar».
  */
 class McpConnectorController extends Controller
 {
@@ -119,16 +120,20 @@ class McpConnectorController extends Controller
         })->validate();
         $settings = $validated['settings'] ?? [];
         $ignored = array_values(array_diff(array_map('strval', array_keys($settings)), array_keys($definition->rules())));
+        $linksKept = false;
 
-        DB::transaction(function () use ($user, $connector, $definition, $validated, $settings) {
+        DB::transaction(function () use ($user, $connector, $definition, $validated, $settings, &$linksKept) {
             $this->checkRevision($connector, $validated['expected_revision']);
             $expected = $validated['expected_revision'];
             $connection = $definition instanceof OdooConnector ? array_intersect_key($settings, array_flip(OdooConnectionOperations::CONNECTION_SETTINGS)) : [];
             if ($connection !== []) {
                 // Odoo's address, database and login go through the panel's operation: the URL is reduced to an https
-                // origin and the last «Probar conexión» is forgotten. The API key is never set here.
+                // origin and the last «Probar conexión» is forgotten. The API key is never set here. Another database
+                // keeps the links to the previous one (it may be a copy): the answer warns and odoo_rematch forgets them.
                 $stored = array_intersect_key($this->registry->settings($connector), array_flip(OdooConnectionOperations::CONNECTION_SETTINGS));
-                app(OdooConnectionOperations::class)->saveConnection($user, $connection + $stored, '', $expected);
+                $odoo = app(OdooConnectionOperations::class);
+                $linksKept = $odoo->changesDatabase($connection + $stored) && $odoo->hasOdooIds();
+                $odoo->saveConnection($user, $connection + $stored, '', $expected, rematch: false);
                 $settings = array_diff_key($settings, $connection);
                 // The revision was checked above, under the lock; this request's own write changed it.
                 $expected = null;
@@ -149,6 +154,9 @@ class McpConnectorController extends Controller
         });
 
         $warnings = array_map(fn (string $key) => ['code' => 'unknown_setting', 'field' => 'settings.'.$key, 'message' => 'Not a setting of this connector; it was ignored.'], $ignored);
+        if ($linksKept) {
+            $warnings[] = ['code' => 'odoo_links_kept', 'field' => 'settings.database', 'message' => 'The Odoo address or database changed and the site still pairs its products, customers and sent orders with the ids of the previous one (right for a copy of the same database). If it is another Odoo, run odoo_rematch.'];
+        }
 
         return response()->json(['data' => $this->serialize($connector)] + ($warnings === [] ? [] : ['warnings' => $warnings]));
     }
@@ -234,6 +242,21 @@ class McpConnectorController extends Controller
         }
 
         return response()->json(['data' => ['queued' => $queued, 'message' => $message, 'odoo_status' => $this->odooStatus()]]);
+    }
+
+    /**
+     * `odoo_rematch`: the panel's «Volver a emparejar» (OdooConnectionOperations::rematch()), only with `confirm: true`.
+     * Answers what was forgotten and odoo_status; the catalog pairs again on the next scheduler runs.
+     */
+    public function odooRematch(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $this->authorizeAdmin($user);
+        $this->registry->get(OdooConnector::KEY);
+        Validator::make($request->all(), ['confirm' => ['required', 'accepted']])->validate();
+        $forgotten = app(OdooConnectionOperations::class)->rematch($user);
+
+        return response()->json(['data' => ['forgotten' => $forgotten, 'odoo_status' => $this->odooStatus()]]);
     }
 
     private function authorizeAdmin(?User $user): void
@@ -327,7 +350,7 @@ class McpConnectorController extends Controller
     private function odooStatus(): array
     {
         return app(OdooStatus::class)->summary() + [
-            'api_key_location' => 'Secret: set only in the admin panel ('.$this->panelUrl(OdooConnector::KEY).'), never through MCP. odoo_test, odoo_sync and odoo_retry run «Probar conexión», «Sincronizar» and «Reintentar».',
+            'api_key_location' => 'Secret: set only in the admin panel ('.$this->panelUrl(OdooConnector::KEY).'), never through MCP. odoo_test, odoo_sync, odoo_retry and odoo_rematch run «Probar conexión», «Sincronizar», «Reintentar» and «Volver a emparejar».',
         ];
     }
 

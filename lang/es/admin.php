@@ -636,6 +636,10 @@ return [
     'email_status_disabled' => 'El envío de emails está desactivado: no sale ningún email. El sitio sigue funcionando y los pedidos y mensajes quedan en el panel.',
     'email_status_incomplete' => 'El envío de emails está activado pero falta completar :provider: hasta entonces no sale ningún email por ese proveedor.',
     'email_status_last_error' => 'Último error de envío (:date):',
+    'email_status_active_server' => 'El envío de emails está activo con el correo configurado en el servidor (.env): :server.',
+    'email_status_server_off' => 'El correo está configurado en el servidor (.env): :server, pero el envío está desactivado y no sale ningún email. Activa «Activar envío de emails» y guarda.',
+    'email_status_server_fallback' => 'Si completas un proveedor en este panel, se usa ese en lugar del servidor.',
+    'email_status_server_overridden' => 'El servidor (.env) también tiene un correo configurado (:server). Se usa el de este panel; si lo dejas incompleto, se vuelve a usar el del servidor.',
     'email_saved' => 'Configuración de email guardada correctamente.',
 
     // Email test

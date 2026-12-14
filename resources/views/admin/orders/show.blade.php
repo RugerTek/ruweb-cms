@@ -306,6 +306,9 @@
             </section>
         @endif
 
+        {{-- «Copiar enlace del pedido»: the confirmation email's link, fetched on click --}}
+        @include('admin.orders._link')
+
         {{-- Odoo: sent / waiting / failed with "Retry" (only once the order is in the Odoo outbox) --}}
         @include('admin.orders._odoo-status')
 

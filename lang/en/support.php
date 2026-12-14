@@ -85,6 +85,8 @@ return [
         'on_date' => 'on :date at :time',
         'reason' => 'Reason: :reason',
         'more' => '{1} And 1 more entry in the last :days days.|[2,*] And :count more entries in the last :days days.',
+        'actions_title' => 'What support did:',
+        'more_actions' => '{1} And 1 more in Support activity.|[2,*] And :count more in Support activity.',
         'link' => 'See support activity',
         'dismiss' => 'Got it',
     ],
@@ -237,6 +239,38 @@ return [
         'connector' => 'the connector',
         'submission' => 'the received message',
         'mcp_api_key' => 'the MCP key',
+    ],
+
+    'sensitive' => [
+        'user_created' => 'Created the user :name (:email).',
+        'user_created_admin' => 'Created the user :name (:email), as an administrator.',
+        'admin_granted' => 'Gave the administrator role to :name (:email).',
+        'custom_code_granted' => 'Gave the custom code permission to :name (:email).',
+        'mail_changed' => 'Changed the email settings of the site (:fields).',
+        'reset_link_sent' => 'Sent :name (:email) a link to change the password.',
+        'alert_failed' => 'The email notice to RügerTek did not go out (the error is in the server log).',
+        'alert_no_server_mail' => 'The email notice to RügerTek did not go out: the server has no mail of its own configured.',
+        'mail_fields' => [
+            'mail_enabled' => 'email sending',
+            'mail_provider' => 'provider',
+            'brevo_api_key' => 'Brevo key',
+            'smtp_host' => 'SMTP server',
+            'smtp_port' => 'SMTP port',
+            'smtp_encryption' => 'SMTP encryption',
+            'smtp_username' => 'SMTP user',
+            'smtp_password' => 'SMTP password',
+            'mail_from_address' => 'sender email',
+            'mail_from_name' => 'sender name',
+        ],
+    ],
+
+    'alert' => [
+        'subject' => 'Support on :site: sensitive action by :operator',
+        'site' => 'Site',
+        'operator' => 'Operator',
+        'when' => 'When',
+        'reason' => 'Session reason',
+        'footer' => 'Automatic notice of RuWeb support access. It never includes keys or passwords.',
     ],
 
     'users' => [

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\SupportAudit;
 use App\Models\SupportSession;
 use App\Services\SupportAccess\SupportAccessSwitch;
 use App\Services\SupportAccess\SupportActivitySummary;
@@ -38,9 +39,17 @@ class SupportActivityController extends Controller
             ->paginate(20);
         // Only the preview of each session; `changes_count` says how many more there are.
         $sessions->load(['audits' => fn ($query) => $query->whereNotIn('method', ['GET', 'HEAD'])->orderBy('at')->orderBy('id')->limit(self::CHANGES_PREVIEW)]);
+        // A sensitive action past the preview still shows on the list (docs/operations/support-access.md#sensitive-actions).
+        $laterActions = SupportAudit::query()
+            ->whereIn('session_id', $sessions->pluck('id'))
+            ->whereNotIn('id', $sessions->flatMap(fn (SupportSession $session) => $session->audits->pluck('id')))
+            ->whereNotNull('actions')
+            ->orderBy('at')->orderBy('id')->get()
+            ->groupBy('session_id');
 
         return view('admin.support.index', [
             'sessions' => $sessions,
+            'laterActions' => $laterActions,
             'summary' => $summary,
             'retentionDays' => (int) config('cms.support_access.retention_days', 365),
             'access' => $switch->state(),

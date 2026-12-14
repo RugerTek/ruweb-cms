@@ -10,6 +10,7 @@ use App\Models\SupportSession;
 use App\Models\User;
 use App\Services\Security\RevokeCredentials;
 use App\Services\SupportAccess\SupportActivityRecorder;
+use App\Services\SupportAccess\SupportSensitiveActions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -72,6 +73,7 @@ class UserController extends Controller
             // RecordSupportActivity names the created user in the support activity. On the request the middleware holds:
             // the FormRequest is a copy.
             request()->attributes->set(SupportActivityRecorder::SUBJECT_ATTRIBUTE, $user);
+            $this->reportUserGrants($user, false, false, created: true);
         }
 
         $mailSent = true;
@@ -128,12 +130,14 @@ class UserController extends Controller
         if (($data['role'] ?? $user->role) !== 'admin') {
             $data['can_manage_custom_code'] = false;
         }
+        [$wasAdmin, $hadCustomCode] = [$user->isAdmin(), (bool) $user->can_manage_custom_code];
         $user->fill($data);
         if ($revoke) {
             app(RevokeCredentials::class)->all($user);
         } else {
             $user->save();
         }
+        $this->reportUserGrants($user, $wasAdmin, $hadCustomCode);
 
         return redirect()
             ->route('admin.users.edit', $user)
@@ -149,12 +153,33 @@ class UserController extends Controller
     {
         abort_if($user->isSupport(), 404);
         $status = Password::sendResetLink(['email' => $user->email, fn ($query) => $query->where('is_support', false)]);
+        if ($status === Password::ResetLinkSent) {
+            app(SupportSensitiveActions::class)->report(SupportSensitiveActions::RESET_LINK_SENT, ['name' => $user->name, 'email' => $user->email]);
+        }
 
         return redirect()
             ->route('admin.users.edit', $user)
             ->with($status === Password::ResetLinkSent ? 'success' : 'error', $status === Password::ResetLinkSent
                 ? __('support.users.reset_sent', ['email' => $user->email])
                 : __($status));
+    }
+
+    /**
+     * In support mode, a user created or given the administrator role or custom code goes to the client notice and to
+     * RügerTek (SupportSensitiveActions); outside support it does nothing.
+     */
+    private function reportUserGrants(User $user, bool $wasAdmin, bool $hadCustomCode, bool $created = false): void
+    {
+        $actions = app(SupportSensitiveActions::class);
+        $who = ['name' => $user->name, 'email' => $user->email];
+        if ($created) {
+            $actions->report(SupportSensitiveActions::USER_CREATED, $who + ['admin' => $user->isAdmin()]);
+        } elseif (! $wasAdmin && $user->isAdmin()) {
+            $actions->report(SupportSensitiveActions::ADMIN_GRANTED, $who);
+        }
+        if (! $hadCustomCode && $user->can_manage_custom_code) {
+            $actions->report(SupportSensitiveActions::CUSTOM_CODE_GRANTED, $who);
+        }
     }
 
     public function destroy(Request $request, User $user): RedirectResponse

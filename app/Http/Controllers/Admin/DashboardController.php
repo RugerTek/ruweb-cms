@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\Locale;
 use App\Models\Media;
 use App\Models\Setting;
 use App\Services\Editorial\EditorialInsightsService;
@@ -18,8 +17,7 @@ class DashboardController extends Controller
     public function __construct(
         protected MediaHealthService $health,
         protected EditorialInsightsService $insights
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): View
     {
@@ -56,10 +54,10 @@ class DashboardController extends Controller
         $siteLogo = Setting::getLocalized('site_logo');
         $defaultSocialImage = Setting::getLocalized('default_social_image');
         $adminLoginPathCustomized = AdminLoginPath::isCustomized();
-        // Brevo or SMTP (Admin > Email): on, complete and with a sender.
+        // Admin > Email or the server's .env (MailSettings::source()): on, complete and with a real sender.
         $mailConfigured = app(MailSettings::class)->active()
-            && filled(Setting::get('mail_from_address'))
-            && filled(Setting::get('mail_from_name'));
+            && app(MailSettings::class)->fromAddress() !== null
+            && app(MailSettings::class)->fromName() !== null;
         $serverProtocol = strtoupper((string) $request->server('SERVER_PROTOCOL', ''));
         $http2Enabled = str_contains($serverProtocol, 'HTTP/2');
 

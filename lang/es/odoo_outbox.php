@@ -22,6 +22,7 @@ return [
     'confirmed_help' => 'Confirmado en Odoo al enviarse.',
     'open_in_odoo' => 'Abrir en Odoo',
     'warning_total_mismatch' => 'El total en Odoo es distinto al de la web (impuestos o envío sin producto). Revisalo en Odoo.',
+    'warning_previous_database' => 'Se envió a la base de Odoo anterior (:name), antes de volver a emparejar: no se manda a la nueva.',
     'retry' => 'Reintentar',
     'retry_help' => 'Lo vuelve a poner en la cola; se envía en el próximo minuto.',
     'retry_queued' => 'Listo: el pedido se vuelve a enviar a Odoo en el próximo minuto.',

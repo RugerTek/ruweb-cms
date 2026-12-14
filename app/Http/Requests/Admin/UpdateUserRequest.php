@@ -46,6 +46,10 @@ class UpdateUserRequest extends FormRequest
             };
             $rules['password'] = ['prohibited'];
             $rules['password_confirmation'] = ['prohibited'];
+            if (! $this->user()->canManageCustomCode()) {
+                // Custom code is for a `desarrollo` session only: Operación and Gerencia cannot grant it either.
+                $rules['can_manage_custom_code'] = ['prohibited'];
+            }
         }
 
         return $rules;

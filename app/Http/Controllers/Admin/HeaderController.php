@@ -40,7 +40,9 @@ class HeaderController extends Controller
             ...$this->headerSettingRules(),
         ]);
 
-        $settings = $this->normalizeLinkDestination($request->input('settings', []), 'header_cta_page', 'header_cta_url');
+        // Only the header's settings and the shared logo (PersistsSettings::onlySettingsOf()).
+        $settings = $this->onlySettingsOf((array) $request->input('settings', []), ['header'], ['site_logo']);
+        $settings = $this->normalizeLinkDestination($settings, 'header_cta_page', 'header_cta_url');
 
         $this->persistSettings($settings);
 

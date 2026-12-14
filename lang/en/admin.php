@@ -636,6 +636,10 @@ return [
     'email_status_disabled' => 'Email sending is off: no email goes out. The site keeps working and orders and messages stay in the panel.',
     'email_status_incomplete' => 'Email sending is on but :provider is not complete: no email goes out through it until it is.',
     'email_status_last_error' => 'Last delivery error (:date):',
+    'email_status_active_server' => 'Email sending is on with the email configured on the server (.env): :server.',
+    'email_status_server_off' => 'Email is configured on the server (.env): :server, but sending is off and no email goes out. Turn on «Enable email sending» and save.',
+    'email_status_server_fallback' => 'If you complete a provider in this panel, it is used instead of the server.',
+    'email_status_server_overridden' => 'The server (.env) also has email configured (:server). This panel\'s is used; if you leave it incomplete, the server\'s is used again.',
     'email_saved' => 'Email settings saved successfully.',
 
     // Email test

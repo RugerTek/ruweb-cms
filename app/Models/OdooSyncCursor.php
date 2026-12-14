@@ -30,6 +30,12 @@ class OdooSyncCursor extends Model
 
     public const STREAM_RECONCILE = 'reconcile';
 
+    /**
+     * Not a stream: the last «Volver a emparejar» (OdooConnectionOperations::rematch()), kept as the connector's
+     * activity: `last_finished_at`, what was forgotten in `last_counts`, and `state_json` = {reason, by, user_id}.
+     */
+    public const STREAM_REMATCH = 'rematch';
+
     public const STATUS_RUNNING = 'running';
 
     public const STATUS_OK = 'ok';

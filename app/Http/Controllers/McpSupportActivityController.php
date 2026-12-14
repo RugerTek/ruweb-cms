@@ -6,14 +6,15 @@ use App\Models\SupportAudit;
 use App\Models\SupportSession;
 use App\Services\SupportAccess\SupportAccessSwitch;
 use App\Services\SupportAccess\SupportActivitySummary;
+use App\Services\SupportAccess\SupportSensitiveActions;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
 /**
  * `support_activity_list` and its REST mirror GET /mcp/support-activity (docs/operations/mcp.md#support-activity):
- * read-only view of Admin > Actividad de soporte for administrators. Like the screen it holds field names, never
- * values; there is no tool to change or delete the record. `meta.access` says whether the site allows support access
+ * read-only view of Admin > Actividad de soporte for administrators. Like the screen it holds field names and the
+ * sensitive actions in words (names, emails, setting names), never values; there is no tool to change or delete the record. `meta.access` says whether the site allows support access
  * (the switch itself is panel-only: a support account is an administrator too and must never flip it).
  */
 class McpSupportActivityController extends Controller
@@ -27,7 +28,7 @@ class McpSupportActivityController extends Controller
 
     public const ENTRIES_MAX = 500;
 
-    public function __construct(private readonly SupportActivitySummary $summary, private readonly SupportAccessSwitch $switch) {}
+    public function __construct(private readonly SupportActivitySummary $summary, private readonly SupportAccessSwitch $switch, private readonly SupportSensitiveActions $sensitive) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -110,6 +111,9 @@ class McpSupportActivityController extends Controller
             'changed_fields' => $audit->changed_fields ?? [],
             'status' => $audit->status,
             'summary' => $this->summary->describe($audit),
+            // Sensitive actions (a user created, the administrator role, the email settings, a reset link): names,
+            // emails and setting names with `text` in words and `alert` (the mail to RügerTek), never a value.
+            'actions' => $this->sensitive->entriesFor($audit),
         ];
     }
 }
