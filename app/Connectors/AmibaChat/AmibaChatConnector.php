@@ -16,12 +16,26 @@ use Closure;
  * no secret is involved: the widget handle is public (it travels in the HTML of every page).
  *
  * Settings (validated by rules(), editable from the panel and MCP): `handle` (the widget's site key; normalizeSettings()
- * also accepts the whole `<script …>` snippet Amiba hands out and keeps only the handle) and `hide_on_checkout`.
+ * also accepts the whole `<script …>` snippet Amiba hands out and keeps only the handle), `hide_on_checkout` and
+ * `products_search` («Que el bot consulte los productos»: the read-only search an Amiba function calls,
+ * App\Http\Controllers\AmibaProductsController, authenticated with this connector's token in the KEY_HEADER header).
  * The runtime lives in App\Services\AmibaChat\AmibaChat; the "Test" button in AmibaChatOperations.
  */
 class AmibaChatConnector implements Connector
 {
     public const KEY = 'amiba_chat';
+
+    /**
+     * Header carrying the connector token on the product search. Amiba splits each header line on `:` and keeps the
+     * last piece (andromeda-api FunctionsTriggerService), so the value must hold no `:`: the token is alphanumeric.
+     */
+    public const KEY_HEADER = 'X-Ruweb-Key';
+
+    /** Name of the function the client creates in Amiba, as the panel guide and MCP suggest it. */
+    public const FUNCTION_NAME = 'buscar_productos';
+
+    /** Name of the function's single parameter, rendered by Amiba as `{{parameters.consulta}}` in the URL. */
+    public const FUNCTION_PARAMETER = 'consulta';
 
     /** Requirement: a widget handle saved. */
     public const REQUIREMENT_HANDLE = 'amiba_handle';
@@ -81,6 +95,7 @@ class AmibaChatConnector implements Connector
         return [
             'handle' => '',
             'hide_on_checkout' => false,
+            'products_search' => false,
         ];
     }
 
@@ -89,12 +104,13 @@ class AmibaChatConnector implements Connector
         return [
             'handle' => ['nullable', 'string', 'max:128', self::handleRule()],
             'hide_on_checkout' => ['boolean'],
+            'products_search' => ['boolean'],
         ];
     }
 
     /**
      * Settings as typed by a person or an agent, before rules(): the pasted snippet (or iframe) becomes its handle and
-     * `hide_on_checkout` a real boolean. Unknown keys pass through untouched (the caller drops them).
+     * `hide_on_checkout` and `products_search` real booleans. Unknown keys pass through untouched (the caller drops them).
      *
      * @param  array<string, mixed>  $settings
      * @return array<string, mixed>
@@ -104,9 +120,11 @@ class AmibaChatConnector implements Connector
         if (array_key_exists('handle', $settings)) {
             $settings['handle'] = self::extractHandle($settings['handle']);
         }
-        if (array_key_exists('hide_on_checkout', $settings) && is_string($settings['hide_on_checkout'])) {
-            $flag = filter_var($settings['hide_on_checkout'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-            $settings['hide_on_checkout'] = $flag ?? $settings['hide_on_checkout'];
+        foreach (['hide_on_checkout', 'products_search'] as $flagKey) {
+            if (array_key_exists($flagKey, $settings) && is_string($settings[$flagKey])) {
+                $flag = filter_var($settings[$flagKey], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                $settings[$flagKey] = $flag ?? $settings[$flagKey];
+            }
         }
 
         return $settings;

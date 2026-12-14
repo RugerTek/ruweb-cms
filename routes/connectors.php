@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AmibaProductsController;
 use App\Http\Controllers\ConnectorFeedController;
 use App\Http\Controllers\RuwebConnectChallengeController;
 use App\Http\Controllers\RuwebConnectHandoffController;
@@ -23,6 +24,13 @@ Route::get('/feeds/{connector}/{token}.xml', [ConnectorFeedController::class, 's
     ->middleware('throttle:feeds')
     ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class, EncryptCookies::class, AddQueuedCookiesToResponse::class])
     ->name('connectors.feed');
+
+// Product search for the Amiba chatbot's function (docs/operations/connectors.md#amiba-product-search): JSON, read-only,
+// authenticated with the connector key in the X-Ruweb-Key header. Same stateless middleware as the feeds; the
+// controller applies its own per-connector and per-IP limits and answers JSON for every refusal.
+Route::get('/api/amiba/products', AmibaProductsController::class)
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class, EncryptCookies::class, AddQueuedCookiesToResponse::class])
+    ->name('amiba.products');
 
 // RugerTek Connect site challenge (plan-meta-v2): the broker fetches it once while registering this origin. Same
 // stateless middleware as the feeds; 404 unless a registration is in progress (RuwebConnectChallengeController).
