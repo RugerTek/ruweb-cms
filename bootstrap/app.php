@@ -5,6 +5,7 @@ use App\Http\Middleware\ApplyRedirects;
 use App\Http\Middleware\AuthenticateMcpApiKey;
 use App\Http\Middleware\EnforceMcpScopes;
 use App\Http\Middleware\RoleMiddleware;
+use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\SetAdminLocale;
 use App\Http\Middleware\SetPublicLocale;
 use App\Support\RedirectResolver;
@@ -44,6 +45,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->group('mcp', [
             AuthenticateMcpApiKey::class,
+            'throttle:mcp',
             EnforceMcpScopes::class,
             SubstituteBindings::class,
         ]);
@@ -56,6 +58,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'mcp.auth' => AuthenticateMcpApiKey::class,
         ]);
         $middleware->redirectGuestsTo(fn () => '/');
+        // nosniff, HSTS, Referrer-Policy and a minimal CSP; the admin panel cannot be framed by other sites.
+        $middleware->append(SecurityHeaders::class);
         // Payment providers post their notifications without a session (routes/shop-checkout.php, PLAN.md E3.2).
         $middleware->validateCsrfTokens(except: ['webhooks/*']);
     })

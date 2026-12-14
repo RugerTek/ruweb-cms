@@ -7,15 +7,27 @@ use App\Models\User;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
 class AuthenticateMcpApiKey
 {
+    /** Invalid-token attempts per IP per minute before answering 429. */
+    public const MAX_FAILED_ATTEMPTS = 20;
+
     public function handle(Request $request, Closure $next): Response
     {
+        $limiterKey = 'mcp-auth-failed:'.$request->ip();
+        if (RateLimiter::tooManyAttempts($limiterKey, self::MAX_FAILED_ATTEMPTS)) {
+            return response()->json(['message' => 'Too many failed attempts.'], 429)
+                ->header('Retry-After', (string) RateLimiter::availableIn($limiterKey));
+        }
+
         $token = $this->resolveBearerToken($request);
 
         if (! $token) {
+            RateLimiter::hit($limiterKey, 60);
+
             return $this->unauthorizedResponse('Missing token.');
         }
 
@@ -35,6 +47,8 @@ class AuthenticateMcpApiKey
         }
         // A migrated revoked/expired key must never fall back to the legacy column.
         if (McpApiKey::where('key_hash', hash('sha256', $token))->exists()) {
+            RateLimiter::hit($limiterKey, 60);
+
             return $this->unauthorizedResponse('Invalid token.');
         }
 
@@ -47,6 +61,8 @@ class AuthenticateMcpApiKey
 
             return $next($request);
         }
+
+        RateLimiter::hit($limiterKey, 60);
 
         return $this->unauthorizedResponse('Invalid token.');
     }
